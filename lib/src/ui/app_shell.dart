@@ -227,6 +227,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
   Timer? _fundRefreshTimer;
+  var _featurePlatformViewActive = false;
 
   @override
   void initState() {
@@ -272,6 +273,8 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final config = widget.controller.sectorConfig;
     final palette = _paletteOf(context);
+    final usePlatformViewSafeChrome =
+        kIsWeb && _index == 3 && _featurePlatformViewActive;
     final titles = <String>[
       config.briefTitle,
       config.stockPageTitle,
@@ -290,6 +293,7 @@ class _HomeShellState extends State<HomeShell> {
             _SectorSwitcher(
               activeSector: widget.controller.activeSector,
               onChanged: _switchSector,
+              usePlatformViewSafeChrome: usePlatformViewSafeChrome,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -344,7 +348,10 @@ class _HomeShellState extends State<HomeShell> {
           _ControllerTabSlot(
             controller: widget.controller,
             active: _index == 3,
-            builder: (context) => FeaturesPage(controller: widget.controller),
+            builder: (context) => FeaturesPage(
+              controller: widget.controller,
+              onPlatformViewActive: _handleFeaturePlatformViewActive,
+            ),
           ),
           _ControllerTabSlot(
             controller: widget.controller,
@@ -353,58 +360,95 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ],
       ),
-      bottomNavigationBar: ClipRect(
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: palette.navBackground.withValues(alpha: 0.72),
-              border: Border(top: BorderSide(color: palette.border)),
-              boxShadow: <BoxShadow>[
-                BoxShadow(
-                  color: palette.shadow,
-                  blurRadius: 24,
-                  offset: Offset(0, -8),
-                ),
-              ],
-            ),
-            child: NavigationBar(
-              backgroundColor: Colors.transparent,
-              surfaceTintColor: Colors.transparent,
-              selectedIndex: _index,
-              onDestinationSelected: _goTo,
-              destinations: const <NavigationDestination>[
-                NavigationDestination(
-                  icon: Icon(Icons.subject_outlined),
-                  selectedIcon: Icon(Icons.subject_rounded),
-                  label: '简报',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.candlestick_chart_outlined),
-                  selectedIcon: Icon(Icons.candlestick_chart),
-                  label: '个股',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.account_balance_wallet_outlined),
-                  selectedIcon: Icon(Icons.account_balance_wallet),
-                  label: '基金',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.dashboard_customize_outlined),
-                  selectedIcon: Icon(Icons.dashboard_customize),
-                  label: '功能',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.tune_outlined),
-                  selectedIcon: Icon(Icons.tune),
-                  label: '设置',
-                ),
-              ],
-            ),
-          ),
-        ),
+      bottomNavigationBar: _buildBottomNavigationBar(
+        palette,
+        usePlatformViewSafeChrome: usePlatformViewSafeChrome,
       ),
     );
+  }
+
+  Widget _buildBottomNavigationBar(
+    _AppPalette palette, {
+    required bool usePlatformViewSafeChrome,
+  }) {
+    final backgroundColor = palette.navBackground.withValues(alpha: 0.72);
+    final content = DecoratedBox(
+      decoration: BoxDecoration(
+        color: usePlatformViewSafeChrome ? Colors.transparent : backgroundColor,
+        border: Border(top: BorderSide(color: palette.border)),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: palette.shadow,
+            blurRadius: 24,
+            offset: const Offset(0, -8),
+          ),
+        ],
+      ),
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: <Widget>[
+          if (usePlatformViewSafeChrome)
+            Positioned.fill(
+              child: createGlassBackdropView(
+                color: backgroundColor,
+                blurSigma: 28,
+              ),
+            ),
+          NavigationBar(
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            selectedIndex: _index,
+            onDestinationSelected: _goTo,
+            destinations: const <NavigationDestination>[
+              NavigationDestination(
+                icon: Icon(Icons.subject_outlined),
+                selectedIcon: Icon(Icons.subject_rounded),
+                label: '简报',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.candlestick_chart_outlined),
+                selectedIcon: Icon(Icons.candlestick_chart),
+                label: '个股',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.account_balance_wallet_outlined),
+                selectedIcon: Icon(Icons.account_balance_wallet),
+                label: '基金',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.dashboard_customize_outlined),
+                selectedIcon: Icon(Icons.dashboard_customize),
+                label: '功能',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.tune_outlined),
+                selectedIcon: Icon(Icons.tune),
+                label: '设置',
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    final child = usePlatformViewSafeChrome
+        ? content
+        : BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+            child: content,
+          );
+    final clippedChild = ClipRect(child: child);
+    return usePlatformViewSafeChrome
+        ? PointerInterceptor(child: clippedChild)
+        : clippedChild;
+  }
+
+  void _handleFeaturePlatformViewActive(bool active) {
+    if (_featurePlatformViewActive == active || !mounted) {
+      return;
+    }
+    setState(() {
+      _featurePlatformViewActive = active;
+    });
   }
 
   void _goTo(int index) {
@@ -440,10 +484,15 @@ class _HomeShellState extends State<HomeShell> {
 }
 
 class _SectorSwitcher extends StatelessWidget {
-  const _SectorSwitcher({required this.activeSector, required this.onChanged});
+  const _SectorSwitcher({
+    required this.activeSector,
+    required this.onChanged,
+    required this.usePlatformViewSafeChrome,
+  });
 
   final InvestmentSector activeSector;
   final ValueChanged<InvestmentSector> onChanged;
+  final bool usePlatformViewSafeChrome;
 
   @override
   Widget build(BuildContext context) {
@@ -452,6 +501,7 @@ class _SectorSwitcher extends StatelessWidget {
       selectedValue: activeSector,
       menuWidth: _sectorSwitcherMenuWidth,
       menuKey: const ValueKey('sectorSwitcherMenu'),
+      usePlatformViewSafeChrome: usePlatformViewSafeChrome,
       items: kSectorConfigs
           .map(
             (config) => _GlassSelectionItem<InvestmentSector>(
@@ -541,6 +591,7 @@ class _GlassSelect<T> extends StatefulWidget {
     required this.triggerBuilder,
     required this.menuKey,
     this.menuWidth = 240,
+    this.usePlatformViewSafeChrome = false,
   });
 
   final List<_GlassSelectionItem<T>> items;
@@ -549,6 +600,7 @@ class _GlassSelect<T> extends StatefulWidget {
   final _GlassSelectTriggerBuilder<T> triggerBuilder;
   final Key menuKey;
   final double menuWidth;
+  final bool usePlatformViewSafeChrome;
 
   @override
   State<_GlassSelect<T>> createState() => _GlassSelectState<T>();
@@ -604,6 +656,7 @@ class _GlassSelectState<T> extends State<_GlassSelect<T>> {
         selectedValue: widget.selectedValue,
         menuWidth: widget.menuWidth,
         menuKey: widget.menuKey,
+        usePlatformViewSafeChrome: widget.usePlatformViewSafeChrome,
         onDismiss: _hideMenu,
         onSelected: (value) {
           _hideMenu();
@@ -668,41 +721,67 @@ const double _apiProfileMenuWidth = 320;
 const double _glassMenuScreenMargin = 12;
 
 class _GlassOverlayBackground extends StatelessWidget {
-  const _GlassOverlayBackground({required this.child, this.onTap});
+  const _GlassOverlayBackground({
+    required this.child,
+    this.onTap,
+    this.usePlatformViewSafeChrome = false,
+  });
 
   final Widget child;
   final VoidCallback? onTap;
+  final bool usePlatformViewSafeChrome;
 
   @override
   Widget build(BuildContext context) {
     final palette = _paletteOf(context);
-    final content = BackdropFilter(
-      filter: ui.ImageFilter.blur(
-        sigmaX: _glassOverlayBlurSigma,
-        sigmaY: _glassOverlayBlurSigma,
-      ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          ColoredBox(
-            color: palette.overlayMist.withValues(
-              alpha: palette.isDark ? 0.64 : _glassOverlayMistAlpha,
-            ),
-          ),
-          ColoredBox(
-            color: _glassOverlayTint.withValues(alpha: _glassOverlayTintAlpha),
-          ),
-          child,
-        ],
-      ),
+    final mistColor = palette.overlayMist.withValues(
+      alpha: usePlatformViewSafeChrome
+          ? (palette.isDark ? 0.58 : 0.42)
+          : (palette.isDark ? 0.64 : _glassOverlayMistAlpha),
     );
+    final layeredContent = Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        if (usePlatformViewSafeChrome)
+          Positioned.fill(
+            child: createGlassBackdropView(
+              color: mistColor,
+              blurSigma: _glassOverlayBlurSigma,
+            ),
+          )
+        else
+          ColoredBox(color: mistColor),
+        ColoredBox(
+          color: _glassOverlayTint.withValues(
+            alpha: usePlatformViewSafeChrome ? 0.035 : _glassOverlayTintAlpha,
+          ),
+        ),
+        child,
+      ],
+    );
+    final content = usePlatformViewSafeChrome
+        ? layeredContent
+        : BackdropFilter(
+            filter: ui.ImageFilter.blur(
+              sigmaX: _glassOverlayBlurSigma,
+              sigmaY: _glassOverlayBlurSigma,
+            ),
+            child: layeredContent,
+          );
+    final transparentContent = ColoredBox(
+      color: Colors.transparent,
+      child: content,
+    );
+    final interceptedContent = usePlatformViewSafeChrome
+        ? PointerInterceptor(child: transparentContent)
+        : transparentContent;
     if (onTap == null) {
-      return content;
+      return interceptedContent;
     }
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: onTap,
-      child: content,
+      child: interceptedContent,
     );
   }
 }
@@ -717,6 +796,7 @@ class _GlassSelectionOverlay<T> extends StatefulWidget {
     required this.onDismiss,
     required this.menuKey,
     required this.menuWidth,
+    required this.usePlatformViewSafeChrome,
   });
 
   final Rect anchorRect;
@@ -726,6 +806,7 @@ class _GlassSelectionOverlay<T> extends StatefulWidget {
   final VoidCallback onDismiss;
   final Key menuKey;
   final double menuWidth;
+  final bool usePlatformViewSafeChrome;
 
   @override
   State<_GlassSelectionOverlay<T>> createState() =>
@@ -790,6 +871,7 @@ class _GlassSelectionOverlayState<T> extends State<_GlassSelectionOverlay<T>>
             Positioned.fill(
               child: _GlassOverlayBackground(
                 onTap: widget.onDismiss,
+                usePlatformViewSafeChrome: widget.usePlatformViewSafeChrome,
                 child: const SizedBox.expand(),
               ),
             ),
@@ -808,6 +890,8 @@ class _GlassSelectionOverlayState<T> extends State<_GlassSelectionOverlay<T>>
                       width: menuWidth,
                       items: widget.items,
                       selectedValue: widget.selectedValue,
+                      usePlatformViewSafeChrome:
+                          widget.usePlatformViewSafeChrome,
                       onSelected: widget.onSelected,
                     ),
                   ),
@@ -828,6 +912,7 @@ class _GlassSelectionMenu<T> extends StatelessWidget {
     required this.items,
     required this.selectedValue,
     required this.onSelected,
+    required this.usePlatformViewSafeChrome,
   });
 
   final Key menuKey;
@@ -835,47 +920,95 @@ class _GlassSelectionMenu<T> extends StatelessWidget {
   final List<_GlassSelectionItem<T>> items;
   final T selectedValue;
   final ValueChanged<T> onSelected;
+  final bool usePlatformViewSafeChrome;
 
   @override
   Widget build(BuildContext context) {
     final palette = _paletteOf(context);
+    final menuBorderRadius = BorderRadius.circular(18);
+    final backgroundColor = _glassMenuBackgroundColor(
+      palette,
+      usePlatformViewSafeChrome: usePlatformViewSafeChrome,
+    );
+    final menu = SizedBox(
+      key: menuKey,
+      width: width,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: usePlatformViewSafeChrome
+              ? Colors.transparent
+              : backgroundColor,
+          borderRadius: menuBorderRadius,
+          border: Border.all(
+            color: usePlatformViewSafeChrome
+                ? palette.border.withValues(alpha: 0.78)
+                : palette.border,
+          ),
+          boxShadow: usePlatformViewSafeChrome
+              ? <BoxShadow>[
+                  BoxShadow(
+                    color: palette.shadow.withValues(alpha: 0.16),
+                    blurRadius: 24,
+                    offset: const Offset(0, 12),
+                  ),
+                ]
+              : null,
+        ),
+        child: Stack(
+          children: <Widget>[
+            if (usePlatformViewSafeChrome)
+              Positioned.fill(
+                child: createGlassBackdropView(
+                  color: backgroundColor,
+                  blurSigma: 14,
+                  borderRadius: 18,
+                ),
+              ),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                for (var index = 0; index < items.length; index += 1)
+                  _GlassSelectionMenuItem<T>(
+                    item: items[index],
+                    selected: items[index].value == selectedValue,
+                    showDivider: index != items.length - 1,
+                    onSelected: onSelected,
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    final content = usePlatformViewSafeChrome
+        ? menu
+        : BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+            child: menu,
+          );
     return Material(
       color: Colors.transparent,
       shadowColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(18),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-          child: SizedBox(
-            key: menuKey,
-            width: width,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: palette.pageBackground.withValues(
-                  alpha: palette.isDark ? 0.72 : 0.82,
-                ),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: palette.border),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  for (var index = 0; index < items.length; index += 1)
-                    _GlassSelectionMenuItem<T>(
-                      item: items[index],
-                      selected: items[index].value == selectedValue,
-                      showDivider: index != items.length - 1,
-                      onSelected: onSelected,
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
+        borderRadius: menuBorderRadius,
+        child: usePlatformViewSafeChrome
+            ? PointerInterceptor(child: content)
+            : content,
       ),
     );
   }
+}
+
+Color _glassMenuBackgroundColor(
+  _AppPalette palette, {
+  required bool usePlatformViewSafeChrome,
+}) {
+  return palette.pageBackground.withValues(
+    alpha: usePlatformViewSafeChrome
+        ? (palette.isDark ? 0.78 : 0.62)
+        : (palette.isDark ? 0.72 : 0.82),
+  );
 }
 
 class _GlassSelectionMenuItem<T> extends StatelessWidget {

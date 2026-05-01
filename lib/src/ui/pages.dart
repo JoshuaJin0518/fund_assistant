@@ -2068,12 +2068,17 @@ class _FundsPageState extends State<FundsPage> {
   }
 }
 
-enum _FeatureTab { etfFlow, lazyPortfolio }
+enum _FeatureTab { etfFlow, lazyPortfolio, goodFund }
 
 class FeaturesPage extends StatefulWidget {
-  const FeaturesPage({super.key, required this.controller});
+  const FeaturesPage({
+    super.key,
+    required this.controller,
+    this.onPlatformViewActive,
+  });
 
   final AppController controller;
+  final ValueChanged<bool>? onPlatformViewActive;
 
   @override
   State<FeaturesPage> createState() => _FeaturesPageState();
@@ -2082,30 +2087,70 @@ class FeaturesPage extends StatefulWidget {
 class _FeaturesPageState extends State<FeaturesPage> {
   _FeatureTab _tab = _FeatureTab.etfFlow;
 
+  void _setTab(_FeatureTab tab) {
+    if (_tab == tab) {
+      return;
+    }
+    setState(() {
+      _tab = tab;
+    });
+    widget.onPlatformViewActive?.call(tab == _FeatureTab.goodFund);
+  }
+
+  Widget _buildTabBar() {
+    return _AppPanel(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      child: Row(
+        children: <Widget>[
+          _FeatureTabButton(
+            label: 'ETF资金先知',
+            icon: Icons.bubble_chart_rounded,
+            selected: _tab == _FeatureTab.etfFlow,
+            onTap: () => _setTab(_FeatureTab.etfFlow),
+          ),
+          _FeatureTabButton(
+            label: '躺系养基',
+            icon: Icons.self_improvement_rounded,
+            selected: _tab == _FeatureTab.lazyPortfolio,
+            onTap: () => _setTab(_FeatureTab.lazyPortfolio),
+          ),
+          _FeatureTabButton(
+            label: '真·好基',
+            icon: Icons.star_rounded,
+            selected: _tab == _FeatureTab.goodFund,
+            onTap: () => _setTab(_FeatureTab.goodFund),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_tab == _FeatureTab.goodFund) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+        child: Column(
+          children: <Widget>[
+            PointerInterceptor(child: _buildTabBar()),
+            const SizedBox(height: 14),
+            Expanded(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(24),
+                child: ColoredBox(
+                  color: Colors.white,
+                  child: createIframeView('https://sq.deepq.tech/star/'),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
       children: <Widget>[
-        _AppPanel(
-          padding: const EdgeInsets.all(8),
-          child: Row(
-            children: <Widget>[
-              _FeatureTabButton(
-                label: 'ETF资金先知',
-                icon: Icons.bubble_chart_rounded,
-                selected: _tab == _FeatureTab.etfFlow,
-                onTap: () => setState(() => _tab = _FeatureTab.etfFlow),
-              ),
-              _FeatureTabButton(
-                label: '躺系养基',
-                icon: Icons.self_improvement_rounded,
-                selected: _tab == _FeatureTab.lazyPortfolio,
-                onTap: () => setState(() => _tab = _FeatureTab.lazyPortfolio),
-              ),
-            ],
-          ),
-        ),
+        _buildTabBar(),
         const SizedBox(height: 14),
         _ComingSoonFeature(
           title: _tab == _FeatureTab.etfFlow ? 'ETF资金先知' : '躺系养基',
@@ -2173,7 +2218,6 @@ class _FeatureTabButton extends StatelessWidget {
   }
 }
 
-
 class _ComingSoonFeature extends StatelessWidget {
   const _ComingSoonFeature({
     required this.title,
@@ -2196,7 +2240,6 @@ class _ComingSoonFeature extends StatelessWidget {
     );
   }
 }
-
 
 class ManageFundsPage extends StatefulWidget {
   const ManageFundsPage({super.key, required this.controller});
