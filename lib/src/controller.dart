@@ -10,6 +10,8 @@ class AppController extends ChangeNotifier {
     required this.store,
     required this.fundRepository,
     required this.briefRepository,
+    EtfFlowRepository? etfFlowRepository,
+    MainlineSignalService? mainlineSignalService,
     CpoMarketService? marketService,
     OpenAiCompatibleLlmService? llmService,
     ApiSettings? initialSettings,
@@ -20,6 +22,10 @@ class AppController extends ChangeNotifier {
     Map<String, FundSnapshot>? initialSnapshots,
     Map<String, FundPosition>? initialPositions,
     List<StockQuote>? initialHoldingQuotes,
+    EtfFlowSnapshotSummary? initialEtfFlowSummary,
+    EtfFlowAiDigestState? initialEtfFlowAiDigestState,
+    MainlineAiInterpretation? initialMainlineAiInterpretation,
+    MainlineAiInterpretationState? initialMainlineAiInterpretationState,
     this.aiStreamUpdateInterval = const Duration(milliseconds: 100),
   }) : apiSettings = initialSettings ?? const ApiSettings(),
        appThemePreset = initialThemePreset ?? AppThemePreset.skyBlue,
@@ -28,6 +34,8 @@ class AppController extends ChangeNotifier {
          initialTrackedFunds ?? const <TrackedFund>[],
        ),
        latestBrief = initialBrief,
+       etfFlowRepository = etfFlowRepository ?? EastMoneyEtfFlowRepository(),
+       mainlineSignalService = mainlineSignalService ?? MainlineSignalService(),
        marketService = marketService ?? CpoMarketService(),
        llmService = llmService ?? OpenAiCompatibleLlmService(),
        fundSnapshots = Map<String, FundSnapshot>.from(
@@ -38,13 +46,23 @@ class AppController extends ChangeNotifier {
        ),
        holdingQuotes = List<StockQuote>.from(
          initialHoldingQuotes ?? const <StockQuote>[],
-       ) {
+       ),
+       etfFlowSummary = initialEtfFlowSummary,
+       etfFlowAiDigestState =
+           initialEtfFlowAiDigestState ?? const EtfFlowAiDigestState(),
+       mainlineAiInterpretation = initialMainlineAiInterpretation,
+       mainlineAiInterpretationState =
+           initialMainlineAiInterpretationState ??
+           const MainlineAiInterpretationState() {
     appThemePresetListenable = ValueNotifier<AppThemePreset>(appThemePreset);
+    _rebuildMainlineState();
   }
 
   final AppStore store;
   final FundRepository fundRepository;
   final BriefRepository briefRepository;
+  final EtfFlowRepository etfFlowRepository;
+  final MainlineSignalService mainlineSignalService;
   final CpoMarketService marketService;
   final OpenAiCompatibleLlmService llmService;
   final Duration aiStreamUpdateInterval;
@@ -70,11 +88,21 @@ class AppController extends ChangeNotifier {
   List<String> aiWebSearchEvents = <String>[];
   String aiReasoningSummary = '';
   AiAnalysisProgress aiAnalysisProgress = const AiAnalysisProgress.idle();
+  EtfFlowSnapshotSummary? etfFlowSummary;
+  EtfFlowAiDigestState etfFlowAiDigestState;
+  String? mainlineSelectedFundCode;
+  MainlineFundSignalSnapshot? mainlineSignalSnapshot;
+  List<MainlineCandidateFund> mainlineCandidates = <MainlineCandidateFund>[];
+  MainlineAiInterpretation? mainlineAiInterpretation;
+  MainlineAiInterpretationState mainlineAiInterpretationState;
   DateTime? lastFundRefreshAt;
   DateTime? lastStockRefreshAt;
+  DateTime? lastEtfFlowRefreshAt;
   bool isRefreshingFunds = false;
   bool isRefreshingFundsSilently = false;
   bool isRefreshingStocks = false;
+  bool isRefreshingEtfFlow = false;
+  bool isRefreshingMainline = false;
   bool _pendingFundRefresh = false;
   bool isHydrating = false;
   bool hasHydrated = false;
@@ -85,6 +113,8 @@ class AppController extends ChangeNotifier {
   String? fundError;
   String? briefError;
   String? stockError;
+  String? etfFlowError;
+  String? mainlineError;
   String? briefChatError;
   String? connectionMessage;
   bool? connectionSucceeded;
@@ -93,7 +123,10 @@ class AppController extends ChangeNotifier {
   DateTime? _aiProgressStartedAt;
   int _workspaceLoadVersion = 0;
   int _fundRefreshVersion = 0;
+  int _mainlineRefreshVersion = 0;
+  int _mainlineAiVersion = 0;
   int _stockRefreshVersion = 0;
+  int _etfFlowRefreshVersion = 0;
   int _briefGenerationVersion = 0;
   bool _isAppForeground = true;
   bool _pendingBriefRetryAfterBackground = false;
@@ -111,6 +144,20 @@ class AppController extends ChangeNotifier {
 
   bool _isCurrentFundRefresh(InvestmentSector sector, int requestVersion) {
     return activeSector == sector && _fundRefreshVersion == requestVersion;
+  }
+
+  bool _isCurrentMainlineRefresh(InvestmentSector sector, int requestVersion) {
+    return activeSector == sector && _mainlineRefreshVersion == requestVersion;
+  }
+
+  bool _isCurrentMainlineAiRequest(
+    InvestmentSector sector,
+    String code,
+    int requestVersion,
+  ) {
+    return activeSector == sector &&
+        mainlineSelectedFundCode == code &&
+        _mainlineAiVersion == requestVersion;
   }
 
   bool _isCurrentStockRefresh(InvestmentSector sector, int requestVersion) {
@@ -299,11 +346,13 @@ class AppController extends ChangeNotifier {
 
   static AppController create() {
     final fundRepository = EastMoneyFundRepository();
+    final etfFlowRepository = EastMoneyEtfFlowRepository();
     final marketService = CpoMarketService();
     final llmService = OpenAiCompatibleLlmService();
     return AppController(
       store: SharedPrefsAppStore(),
       fundRepository: fundRepository,
+      etfFlowRepository: etfFlowRepository,
       briefRepository: LiveBriefRepository(
         fundRepository: fundRepository,
         marketService: marketService,
@@ -331,10 +380,12 @@ class AppController extends ChangeNotifier {
       final themePresetFuture = store.loadAppThemePreset();
       final settingsFuture = store.loadApiSettings();
       final activeSectorFuture = store.loadActiveSector();
+      final etfFlowSummaryFuture = store.loadCachedEtfFlowSnapshotSummary();
 
       _setThemePreset(await themePresetFuture);
       apiSettings = await settingsFuture;
       activeSector = await activeSectorFuture;
+      etfFlowSummary = await etfFlowSummaryFuture;
       await _loadActiveWorkspace();
       final cachedBrief = latestBrief;
       latestBrief = _reparseCachedAiBrief(cachedBrief);
@@ -363,6 +414,9 @@ class AppController extends ChangeNotifier {
     final fundsFuture = store.loadTrackedFunds(sector: sector);
     final snapshotsFuture = store.loadFundSnapshots(sector: sector);
     final positionsFuture = store.loadFundPositions(sector: sector);
+    final mainlineSelectedCodeFuture = store.loadMainlineSelectedFundCode(
+      sector: sector,
+    );
     final cachedBriefFuture = store.loadCachedBrief(sector: sector);
     final chatMessagesFuture = store.loadBriefChatMessages(sector: sector);
     final chatSessionsFuture = store.loadBriefChatSessions(sector: sector);
@@ -370,6 +424,7 @@ class AppController extends ChangeNotifier {
     var nextTrackedFunds = await fundsFuture;
     final nextSnapshots = await snapshotsFuture;
     final nextPositions = await positionsFuture;
+    final nextMainlineSelectedCode = await mainlineSelectedCodeFuture;
     final nextBrief = await cachedBriefFuture;
     final nextMessages = await chatMessagesFuture;
     final nextSessions = await chatSessionsFuture;
@@ -381,6 +436,7 @@ class AppController extends ChangeNotifier {
       trackedFunds: nextTrackedFunds,
       fundSnapshots: nextSnapshots,
       fundPositions: nextPositions,
+      mainlineSelectedFundCode: nextMainlineSelectedCode,
       latestBrief: nextBrief,
       briefChatMessages: nextMessages,
       briefChatSessions: nextSessions,
@@ -391,6 +447,9 @@ class AppController extends ChangeNotifier {
     trackedFunds = List<TrackedFund>.from(state.trackedFunds);
     fundSnapshots = Map<String, FundSnapshot>.from(state.fundSnapshots);
     fundPositions = Map<String, FundPosition>.from(state.fundPositions);
+    mainlineSelectedFundCode = _resolveMainlineSelectedCode(
+      state.mainlineSelectedFundCode,
+    );
     latestBrief = state.latestBrief;
     briefChatMessages = List<BriefChatMessage>.from(state.briefChatMessages);
     briefChatSessions = List<BriefChatSession>.from(state.briefChatSessions);
@@ -408,6 +467,9 @@ class AppController extends ChangeNotifier {
     briefError = null;
     stockError = null;
     briefChatError = null;
+    mainlineError = null;
+    _resetMainlineAiInterpretation();
+    _rebuildMainlineState();
     lastFundRefreshAt = null;
     lastStockRefreshAt = null;
   }
@@ -419,11 +481,15 @@ class AppController extends ChangeNotifier {
     final requestVersion = ++_workspaceLoadVersion;
     activeSector = sector;
     _fundRefreshVersion += 1;
+    _mainlineRefreshVersion += 1;
+    _mainlineAiVersion += 1;
     _stockRefreshVersion += 1;
     _briefGenerationVersion += 1;
     _pendingFundRefresh = false;
     isRefreshingFunds = false;
     isRefreshingFundsSilently = false;
+    isRefreshingMainline = false;
+    _resetMainlineAiInterpretation();
     isRefreshingStocks = false;
     isGeneratingBrief = false;
     isStreamingAiAnalysis = false;
@@ -453,6 +519,129 @@ class AppController extends ChangeNotifier {
     }
     _setThemePreset(preset);
     await store.saveAppThemePreset(preset);
+  }
+
+  Future<void> refreshEtfFlow({bool runAi = true}) async {
+    if (isRefreshingEtfFlow) {
+      return;
+    }
+    final requestVersion = ++_etfFlowRefreshVersion;
+    isRefreshingEtfFlow = true;
+    etfFlowError = null;
+    if (runAi && apiSettings.isReady) {
+      etfFlowAiDigestState = EtfFlowAiDigestState(
+        status: EtfFlowAiDigestStatus.generating,
+        message: '规则矩阵已先行生成，正在请求模型增强解读。',
+        updatedAtIso: DateTime.now().toIso8601String(),
+      );
+    } else {
+      etfFlowAiDigestState = const EtfFlowAiDigestState();
+    }
+    notifyListeners();
+
+    EtfFlowSnapshotSummary? nextSummary;
+    try {
+      final snapshot = await etfFlowRepository.fetchSnapshot();
+      if (_etfFlowRefreshVersion != requestVersion) {
+        return;
+      }
+      nextSummary = snapshot.toCachedSummary(bucketLimit: 50);
+      etfFlowSummary = nextSummary;
+      lastEtfFlowRefreshAt = snapshot.updatedAt;
+      await store.saveCachedEtfFlowSnapshotSummary(nextSummary);
+      notifyListeners();
+    } catch (error) {
+      if (_etfFlowRefreshVersion == requestVersion) {
+        etfFlowError = 'ETF资金刷新失败：${describeError(error)}';
+        if (etfFlowSummary != null) {
+          etfFlowSummary = _summaryWithSourceStatus(
+            etfFlowSummary!,
+            SourceStatus(
+              id: 'eastmoney_etf_flow',
+              label: '东方财富ETF资金',
+              quality: DataQuality.degraded,
+              message: '实时接口失败，已保留上一版缓存。',
+              updatedAtIso: DateTime.now().toIso8601String(),
+              details: <String>[describeError(error)],
+            ),
+          );
+        }
+        etfFlowAiDigestState = const EtfFlowAiDigestState(
+          status: EtfFlowAiDigestStatus.failed,
+          message: '实时数据刷新失败，本次未触发AI增强。',
+        );
+      }
+      return;
+    } finally {
+      if (_etfFlowRefreshVersion == requestVersion) {
+        isRefreshingEtfFlow = false;
+        notifyListeners();
+      }
+    }
+
+    if (!runAi || !apiSettings.isReady) {
+      if (_etfFlowRefreshVersion == requestVersion) {
+        etfFlowAiDigestState = const EtfFlowAiDigestState();
+        notifyListeners();
+      }
+      return;
+    }
+    await _generateEtfFlowAiDigest(nextSummary, requestVersion);
+  }
+
+  Future<void> _generateEtfFlowAiDigest(
+    EtfFlowSnapshotSummary summary,
+    int requestVersion,
+  ) async {
+    etfFlowAiDigestState = EtfFlowAiDigestState(
+      status: EtfFlowAiDigestStatus.generating,
+      message: '正在生成ETF资金矩阵AI解读。',
+      updatedAtIso: DateTime.now().toIso8601String(),
+    );
+    notifyListeners();
+    try {
+      final digest = await llmService.generateEtfFlowDigest(
+        summary: summary,
+        settings: apiSettings,
+      );
+      if (_etfFlowRefreshVersion != requestVersion) {
+        return;
+      }
+      final nextSummary = summary.copyWith(digest: digest);
+      etfFlowSummary = nextSummary;
+      etfFlowAiDigestState = EtfFlowAiDigestState(
+        status: EtfFlowAiDigestStatus.success,
+        message: 'AI增强解读已生成。',
+        updatedAtIso: DateTime.now().toIso8601String(),
+      );
+      await store.saveCachedEtfFlowSnapshotSummary(nextSummary);
+    } catch (error) {
+      if (_etfFlowRefreshVersion != requestVersion) {
+        return;
+      }
+      etfFlowAiDigestState = EtfFlowAiDigestState(
+        status: EtfFlowAiDigestStatus.failed,
+        message: 'AI增强失败（${describeError(error)}），页面保留规则解读。',
+        updatedAtIso: DateTime.now().toIso8601String(),
+      );
+      etfFlowError = 'AI增强失败：${describeError(error)}';
+    } finally {
+      if (_etfFlowRefreshVersion == requestVersion) {
+        notifyListeners();
+      }
+    }
+  }
+
+  EtfFlowSnapshotSummary _summaryWithSourceStatus(
+    EtfFlowSnapshotSummary summary,
+    SourceStatus status,
+  ) {
+    final statuses = summary.sourceStatuses
+        .where((item) => item.id != status.id)
+        .toList();
+    return summary.copyWith(
+      sourceStatuses: <SourceStatus>[...statuses, status],
+    );
   }
 
   void _setThemePreset(AppThemePreset preset) {
@@ -493,6 +682,212 @@ class AppController extends ChangeNotifier {
 
   FundSnapshot? snapshotFor(String code) {
     return fundSnapshots[code];
+  }
+
+  String? _resolveMainlineSelectedCode(String? preferredCode) {
+    final preferred = preferredCode?.trim() ?? '';
+    if (preferred.isNotEmpty && isTracked(preferred)) {
+      return preferred;
+    }
+    if (trackedFunds.isEmpty) {
+      return null;
+    }
+    final priority = trackedFunds.where((fund) => fund.isPriority).toList();
+    return (priority.isNotEmpty ? priority.first : trackedFunds.first).code;
+  }
+
+  void _rebuildMainlineState() {
+    final selectedCode = _resolveMainlineSelectedCode(mainlineSelectedFundCode);
+    mainlineSelectedFundCode = selectedCode;
+    final snapshots = <MainlineFundSignalSnapshot>[];
+    for (final fund in trackedFunds) {
+      final snapshot = fundSnapshots[fund.code];
+      if (snapshot == null) {
+        continue;
+      }
+      snapshots.add(mainlineSignalService.buildSnapshot(snapshot));
+    }
+    mainlineCandidates = mainlineSignalService.buildCandidates(snapshots);
+    if (selectedCode == null) {
+      mainlineSignalSnapshot = null;
+      return;
+    }
+    for (final snapshot in snapshots) {
+      if (snapshot.code == selectedCode) {
+        mainlineSignalSnapshot = snapshot;
+        return;
+      }
+    }
+    final baseSnapshot = fundSnapshots[selectedCode];
+    mainlineSignalSnapshot = baseSnapshot == null
+        ? null
+        : mainlineSignalService.buildSnapshot(baseSnapshot);
+  }
+
+  void _resetMainlineAiInterpretation() {
+    mainlineAiInterpretation = null;
+    mainlineAiInterpretationState = const MainlineAiInterpretationState();
+  }
+
+  Future<void> selectMainlineFund(String code) async {
+    final selected = _resolveMainlineSelectedCode(code);
+    if (selected == mainlineSelectedFundCode) {
+      return;
+    }
+    _mainlineAiVersion += 1;
+    mainlineSelectedFundCode = selected;
+    _resetMainlineAiInterpretation();
+    _rebuildMainlineState();
+    await store.saveMainlineSelectedFundCode(selected, sector: activeSector);
+    notifyListeners();
+  }
+
+  Future<void> refreshMainlineFund() async {
+    if (isRefreshingMainline) {
+      return;
+    }
+    final sector = activeSector;
+    final requestVersion = ++_mainlineRefreshVersion;
+    _mainlineAiVersion += 1;
+    final selectedCode = _resolveMainlineSelectedCode(mainlineSelectedFundCode);
+    if (selectedCode == null) {
+      mainlineError = null;
+      _resetMainlineAiInterpretation();
+      _rebuildMainlineState();
+      notifyListeners();
+      return;
+    }
+    isRefreshingMainline = true;
+    mainlineError = null;
+    if (apiSettings.isReady) {
+      mainlineAiInterpretation = null;
+      mainlineAiInterpretationState = MainlineAiInterpretationState(
+        status: MainlineAiInterpretationStatus.generating,
+        message: '规则信号已先行生成，正在请求 AI 小白解读。',
+        updatedAtIso: DateTime.now().toIso8601String(),
+      );
+    } else {
+      _resetMainlineAiInterpretation();
+    }
+    notifyListeners();
+    try {
+      final tracked = trackedFunds.firstWhere(
+        (fund) => fund.code == selectedCode,
+        orElse: () => TrackedFund(code: selectedCode, name: selectedCode),
+      );
+      final snapshot = await fundRepository.fetchSnapshot(
+        selectedCode,
+        fallbackName: tracked.name,
+      );
+      if (!_isCurrentMainlineRefresh(sector, requestVersion)) {
+        return;
+      }
+      fundSnapshots = <String, FundSnapshot>{
+        ...fundSnapshots,
+        selectedCode: snapshot,
+      };
+      trackedFunds = trackedFunds.map((fund) {
+        if (fund.code != selectedCode) {
+          return fund;
+        }
+        return fund.copyWith(name: snapshot.name);
+      }).toList();
+      await store.saveTrackedFunds(trackedFunds, sector: sector);
+      await store.saveFundSnapshots(fundSnapshots, sector: sector);
+      await store.saveMainlineSelectedFundCode(selectedCode, sector: sector);
+      _rebuildMainlineState();
+      final snapshotForAi = mainlineSignalSnapshot;
+      if (snapshotForAi != null && apiSettings.isReady) {
+        unawaited(
+          _generateMainlineAiInterpretation(
+            snapshotForAi,
+            sector: sector,
+            code: selectedCode,
+          ),
+        );
+      } else if (snapshotForAi != null) {
+        mainlineAiInterpretationState = const MainlineAiInterpretationState();
+      }
+    } catch (error) {
+      if (_isCurrentMainlineRefresh(sector, requestVersion)) {
+        mainlineError = '主线基金刷新失败：${describeError(error)}';
+        mainlineAiInterpretationState = const MainlineAiInterpretationState(
+          status: MainlineAiInterpretationStatus.failed,
+          message: '主线基金刷新失败，本次未触发 AI 解读。',
+        );
+        _rebuildMainlineState();
+      }
+    } finally {
+      if (_isCurrentMainlineRefresh(sector, requestVersion)) {
+        isRefreshingMainline = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> refreshMainlineAiInterpretation() async {
+    final snapshot = mainlineSignalSnapshot;
+    final code = mainlineSelectedFundCode;
+    if (snapshot == null || code == null) {
+      _resetMainlineAiInterpretation();
+      notifyListeners();
+      return;
+    }
+    if (!apiSettings.isReady) {
+      mainlineAiInterpretation = null;
+      mainlineAiInterpretationState = const MainlineAiInterpretationState();
+      notifyListeners();
+      return;
+    }
+    await _generateMainlineAiInterpretation(
+      snapshot,
+      sector: activeSector,
+      code: code,
+    );
+  }
+
+  Future<void> _generateMainlineAiInterpretation(
+    MainlineFundSignalSnapshot snapshot, {
+    required InvestmentSector sector,
+    required String code,
+  }) async {
+    final requestVersion = ++_mainlineAiVersion;
+    mainlineAiInterpretationState = MainlineAiInterpretationState(
+      status: MainlineAiInterpretationStatus.generating,
+      message: '正在生成主线基金 AI 解读。',
+      updatedAtIso: DateTime.now().toIso8601String(),
+    );
+    notifyListeners();
+    try {
+      final interpretation = await llmService
+          .generateMainlineFundInterpretation(
+            snapshot: snapshot,
+            settings: apiSettings,
+          );
+      if (!_isCurrentMainlineAiRequest(sector, code, requestVersion)) {
+        return;
+      }
+      mainlineAiInterpretation = interpretation;
+      mainlineAiInterpretationState = MainlineAiInterpretationState(
+        status: MainlineAiInterpretationStatus.success,
+        message: 'AI 解读已生成；若与规则结论冲突，页面优先显示 AI 结论。',
+        updatedAtIso: DateTime.now().toIso8601String(),
+      );
+    } catch (error) {
+      if (!_isCurrentMainlineAiRequest(sector, code, requestVersion)) {
+        return;
+      }
+      mainlineAiInterpretation = null;
+      mainlineAiInterpretationState = MainlineAiInterpretationState(
+        status: MainlineAiInterpretationStatus.failed,
+        message: 'AI 解读失败（${describeError(error)}），页面保留规则结论。',
+        updatedAtIso: DateTime.now().toIso8601String(),
+      );
+    } finally {
+      if (_isCurrentMainlineAiRequest(sector, code, requestVersion)) {
+        notifyListeners();
+      }
+    }
   }
 
   FundPosition? positionFor(String code) {
@@ -612,6 +1007,7 @@ class AppController extends ChangeNotifier {
     trackedFunds = nextTrackedFunds;
     fundSnapshots = nextSnapshots;
     holdingQuotes = nextHoldingQuotes;
+    _rebuildMainlineState();
     if (failedCodes.length == fundsToRefresh.length) {
       fundError = '基金数据刷新失败，请稍后重试。';
     } else if (failedCodes.isNotEmpty) {
@@ -830,19 +1226,6 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  List<SourceStatus> _mergeSourceStatuses(
-    List<SourceStatus> existing,
-    List<SourceStatus> incoming,
-  ) {
-    final byId = <String, SourceStatus>{
-      for (final status in existing) status.id: status,
-    };
-    for (final status in incoming) {
-      byId[status.id] = status;
-    }
-    return byId.values.toList();
-  }
-
   Future<String?> addTrackedFund(
     FundSearchItem item, {
     bool priority = false,
@@ -854,7 +1237,13 @@ class AppController extends ChangeNotifier {
       ...trackedFunds,
       TrackedFund(code: item.code, name: item.name, isPriority: priority),
     ];
+    mainlineSelectedFundCode ??= item.code;
+    _rebuildMainlineState();
     await store.saveTrackedFunds(trackedFunds, sector: activeSector);
+    await store.saveMainlineSelectedFundCode(
+      mainlineSelectedFundCode,
+      sector: activeSector,
+    );
     notifyListeners();
     await refreshTrackedFunds(silent: true);
     return null;
@@ -864,10 +1253,18 @@ class AppController extends ChangeNotifier {
     trackedFunds = trackedFunds.where((fund) => fund.code != code).toList();
     fundSnapshots.remove(code);
     fundPositions.remove(code);
+    if (mainlineSelectedFundCode == code) {
+      mainlineSelectedFundCode = _resolveMainlineSelectedCode(null);
+    }
+    _rebuildMainlineState();
     await _refreshHoldingQuotes(fundSnapshots.values);
     await store.saveTrackedFunds(trackedFunds, sector: activeSector);
     await store.saveFundSnapshots(fundSnapshots, sector: activeSector);
     await store.saveFundPositions(fundPositions, sector: activeSector);
+    await store.saveMainlineSelectedFundCode(
+      mainlineSelectedFundCode,
+      sector: activeSector,
+    );
     notifyListeners();
   }
 
@@ -1154,6 +1551,7 @@ class AppController extends ChangeNotifier {
         return;
       }
       holdingQuotes = nextHoldingQuotes;
+      _rebuildMainlineState();
 
       final baseBrief = bundle.brief.copyWith(aiAnalysisMarkdown: '');
       if (shouldRunAi) {
@@ -1744,6 +2142,7 @@ class _WorkspaceState {
     required this.trackedFunds,
     required this.fundSnapshots,
     required this.fundPositions,
+    required this.mainlineSelectedFundCode,
     required this.latestBrief,
     required this.briefChatMessages,
     required this.briefChatSessions,
@@ -1752,6 +2151,7 @@ class _WorkspaceState {
   final List<TrackedFund> trackedFunds;
   final Map<String, FundSnapshot> fundSnapshots;
   final Map<String, FundPosition> fundPositions;
+  final String? mainlineSelectedFundCode;
   final CpoBrief? latestBrief;
   final List<BriefChatMessage> briefChatMessages;
   final List<BriefChatSession> briefChatSessions;

@@ -2068,16 +2068,18 @@ class _FundsPageState extends State<FundsPage> {
   }
 }
 
-enum _FeatureTab { etfFlow, lazyPortfolio, goodFund }
+enum _FeatureTab { etfFlow, mainlineFund, goodFund }
 
 class FeaturesPage extends StatefulWidget {
   const FeaturesPage({
     super.key,
     required this.controller,
+    required this.onNavigate,
     this.onPlatformViewActive,
   });
 
   final AppController controller;
+  final ValueChanged<int> onNavigate;
   final ValueChanged<bool>? onPlatformViewActive;
 
   @override
@@ -2085,7 +2087,30 @@ class FeaturesPage extends StatefulWidget {
 }
 
 class _FeaturesPageState extends State<FeaturesPage> {
-  _FeatureTab _tab = _FeatureTab.etfFlow;
+  _FeatureTab _tab = _FeatureTab.mainlineFund;
+  EtfFlowBucket _selectedEtfBucket = EtfFlowBucket.inflow;
+  late final TextEditingController _etfSearchController;
+  var _showAllEtfItems = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _etfSearchController = TextEditingController()
+      ..addListener(_handleEtfSearchChanged);
+  }
+
+  @override
+  void dispose() {
+    _etfSearchController.removeListener(_handleEtfSearchChanged);
+    _etfSearchController.dispose();
+    super.dispose();
+  }
+
+  void _handleEtfSearchChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
 
   void _setTab(_FeatureTab tab) {
     if (_tab == tab) {
@@ -2095,6 +2120,19 @@ class _FeaturesPageState extends State<FeaturesPage> {
       _tab = tab;
     });
     widget.onPlatformViewActive?.call(tab == _FeatureTab.goodFund);
+  }
+
+  Future<void> _refreshEtfFlow() async {
+    await widget.controller.refreshEtfFlow();
+    if (!mounted) {
+      return;
+    }
+    final error = widget.controller.etfFlowError;
+    if (error != null && error.trim().isNotEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error)));
+    }
   }
 
   Widget _buildTabBar() {
@@ -2109,10 +2147,10 @@ class _FeaturesPageState extends State<FeaturesPage> {
             onTap: () => _setTab(_FeatureTab.etfFlow),
           ),
           _FeatureTabButton(
-            label: '躺系养基',
-            icon: Icons.self_improvement_rounded,
-            selected: _tab == _FeatureTab.lazyPortfolio,
-            onTap: () => _setTab(_FeatureTab.lazyPortfolio),
+            label: '主线基金',
+            icon: Icons.route_rounded,
+            selected: _tab == _FeatureTab.mainlineFund,
+            onTap: () => _setTab(_FeatureTab.mainlineFund),
           ),
           _FeatureTabButton(
             label: '真·好基',
@@ -2152,15 +2190,30 @@ class _FeaturesPageState extends State<FeaturesPage> {
       children: <Widget>[
         _buildTabBar(),
         const SizedBox(height: 14),
-        _ComingSoonFeature(
-          title: _tab == _FeatureTab.etfFlow ? 'ETF资金先知' : '躺系养基',
-          icon: _tab == _FeatureTab.etfFlow
-              ? Icons.bubble_chart_rounded
-              : Icons.self_improvement_rounded,
-          text: _tab == _FeatureTab.etfFlow
-              ? '后续会接入ETF份额、赛道资金流和估值位置，做流入/观望/流出矩阵。'
-              : '后续会把持仓、风险偏好和主线标签组合成更省心的基金自动驾驶视图。',
-        ),
+        if (_tab == _FeatureTab.etfFlow)
+          _EtfFlowPage(
+            controller: widget.controller,
+            selectedBucket: _selectedEtfBucket,
+            searchController: _etfSearchController,
+            showAllItems: _showAllEtfItems,
+            onRefresh: _refreshEtfFlow,
+            onBucketChanged: (bucket) {
+              setState(() {
+                _selectedEtfBucket = bucket;
+                _showAllEtfItems = false;
+              });
+            },
+            onToggleShowAll: () {
+              setState(() {
+                _showAllEtfItems = !_showAllEtfItems;
+              });
+            },
+          )
+        else
+          _MainlineFundPage(
+            controller: widget.controller,
+            onNavigateToFunds: () => widget.onNavigate(2),
+          ),
       ],
     );
   }
@@ -2218,27 +2271,3004 @@ class _FeatureTabButton extends StatelessWidget {
   }
 }
 
-class _ComingSoonFeature extends StatelessWidget {
-  const _ComingSoonFeature({
-    required this.title,
-    required this.icon,
-    required this.text,
+class _EtfFlowPage extends StatelessWidget {
+  const _EtfFlowPage({
+    required this.controller,
+    required this.selectedBucket,
+    required this.searchController,
+    required this.showAllItems,
+    required this.onRefresh,
+    required this.onBucketChanged,
+    required this.onToggleShowAll,
   });
 
-  final String title;
-  final IconData icon;
+  final AppController controller;
+  final EtfFlowBucket selectedBucket;
+  final TextEditingController searchController;
+  final bool showAllItems;
+  final VoidCallback onRefresh;
+  final ValueChanged<EtfFlowBucket> onBucketChanged;
+  final VoidCallback onToggleShowAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = controller.etfFlowSummary;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        _EtfFlowHeader(controller: controller, onRefresh: onRefresh),
+        if (controller.etfFlowError != null) ...<Widget>[
+          const SizedBox(height: 12),
+          _InlineMessage(
+            color: _softAmber,
+            icon: Icons.info_outline_rounded,
+            text: controller.etfFlowError!,
+          ),
+        ],
+        const SizedBox(height: 18),
+        if (summary == null)
+          _EmptyState(
+            icon: Icons.bubble_chart_rounded,
+            title: 'ETF资金先知',
+            subtitle: '点击刷新后，会拉取全市场场内ETF实时资金流，生成方向排行和五类矩阵。',
+            actionLabel: '刷新ETF资金',
+            onAction: onRefresh,
+          )
+        else ...<Widget>[
+          const _SectionLabel('全市场概览'),
+          _EtfFlowOverview(summary: summary),
+          const SizedBox(height: 14),
+          const _SectionLabel('方向排行'),
+          _EtfThemeRankPanel(themes: summary.themes),
+          const SizedBox(height: 18),
+          const _SectionLabel('趋势矩阵'),
+          _EtfTrendMatrixPanel(summary: summary),
+          const SizedBox(height: 18),
+          const _SectionLabel('五类矩阵'),
+          _EtfBucketMatrix(
+            summary: summary,
+            selectedBucket: selectedBucket,
+            onChanged: onBucketChanged,
+          ),
+          const SizedBox(height: 12),
+          _EtfFlowSearchField(controller: searchController),
+          const SizedBox(height: 12),
+          _EtfBucketDetailPanel(
+            summary: summary,
+            selectedBucket: selectedBucket,
+            query: searchController.text,
+            showAllItems: showAllItems,
+            onToggleShowAll: onToggleShowAll,
+          ),
+          const SizedBox(height: 18),
+          const _SectionLabel('规则/AI解读'),
+          _EtfDigestPanel(
+            summary: summary,
+            aiState: controller.etfFlowAiDigestState,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _EtfFlowHeader extends StatelessWidget {
+  const _EtfFlowHeader({required this.controller, required this.onRefresh});
+
+  final AppController controller;
+  final VoidCallback onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final summary = controller.etfFlowSummary;
+    final status = controller.isRefreshingEtfFlow
+        ? 'ETF资金矩阵 · 正在刷新'
+        : summary == null
+        ? 'ETF资金矩阵 · 待刷新'
+        : 'ETF资金矩阵 · ${formatCnDateTime(summary.updatedAt.toLocal())}';
+    final quality = summary?.dataQuality ?? DataQuality.partial;
+    return _AppPanel(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        children: <Widget>[
+          Icon(
+            controller.isRefreshingEtfFlow
+                ? Icons.sync_rounded
+                : Icons.bubble_chart_rounded,
+            color: palette.accentStrong,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  status,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: palette.textSecondary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  summary == null
+                      ? '东方财富 push2 · 场内ETF'
+                      : '${dataQualityLabel(quality)} · ${summary.sourceStatuses.isEmpty ? '规则引擎可用' : summary.sourceStatuses.last.message}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: controller.isRefreshingEtfFlow ? null : onRefresh,
+            icon: controller.isRefreshingEtfFlow
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded),
+            label: const Text('刷新'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EtfFlowOverview extends StatelessWidget {
+  const _EtfFlowOverview({required this.summary});
+
+  final EtfFlowSnapshotSummary summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final metrics = <_EtfOverviewMetric>[
+      _EtfOverviewMetric(label: 'ETF', value: '${summary.totalCount}'),
+      _EtfOverviewMetric(
+        label: '成交',
+        value: _moneyAmountText(summary.totalTurnoverAmount),
+      ),
+      _EtfOverviewMetric(
+        label: '净流',
+        value: _moneyAmountText(summary.totalNetFlow, signed: true),
+        color: _changeColorFor(context, summary.totalNetFlow),
+      ),
+      _EtfOverviewMetric(
+        label: '上涨',
+        value: '${(summary.risingRatio * 100).toStringAsFixed(0)}%',
+        color: _changeColorFor(context, summary.risingRatio - 0.5),
+      ),
+    ];
+    return _AppPanel(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: metrics.map((metric) {
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: palette.surfaceAlt,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  metric.label,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: palette.textTertiary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  metric.value,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: metric.color ?? palette.textPrimary,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
+class _EtfOverviewMetric {
+  const _EtfOverviewMetric({
+    required this.label,
+    required this.value,
+    this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color? color;
+}
+
+class _EtfThemeRankPanel extends StatelessWidget {
+  const _EtfThemeRankPanel({required this.themes});
+
+  final List<EtfThemeFlow> themes;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final maxAbsNetFlow = themes.fold<double>(
+      0,
+      (maxValue, theme) => math.max(maxValue, theme.netFlow.abs()),
+    );
+    return _AppPanel(
+      child: themes.isEmpty
+          ? Text('暂无方向排行。', style: TextStyle(color: palette.textTertiary))
+          : Column(
+              children: themes.take(8).map((theme) {
+                return _EtfThemeRow(theme: theme, maxAbsNetFlow: maxAbsNetFlow);
+              }).toList(),
+            ),
+    );
+  }
+}
+
+class _EtfThemeRow extends StatelessWidget {
+  const _EtfThemeRow({required this.theme, required this.maxAbsNetFlow});
+
+  final EtfThemeFlow theme;
+  final double maxAbsNetFlow;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final netFlowColor = _changeColorFor(context, theme.netFlow);
+    final progress = maxAbsNetFlow <= 0
+        ? 0.04
+        : (theme.netFlow.abs() / maxAbsNetFlow).clamp(0.04, 1.0);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  theme.themeName,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                ),
+              ),
+              Text(
+                _moneyAmountText(theme.netFlow, signed: true),
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: netFlowColor,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              minHeight: 6,
+              value: progress,
+              backgroundColor: palette.surfaceAlt,
+              valueColor: AlwaysStoppedAnimation<Color>(netFlowColor),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${theme.etfCount}只 · 成交${_moneyAmountText(theme.turnoverAmount)} · 上涨${(theme.risingRatio * 100).toStringAsFixed(0)}% · ${theme.representativeEtfs.take(3).join('、')}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EtfTrendMatrixPanel extends StatelessWidget {
+  const _EtfTrendMatrixPanel({required this.summary});
+
+  final EtfFlowSnapshotSummary summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final columns = _etfTrendColumns();
+    final rows = _etfTrendRows(summary);
+    return _AppPanel(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        children: <Widget>[
+          _EtfTrendMatrixHeader(columns: columns),
+          const SizedBox(height: 1),
+          ...rows.map((row) {
+            return Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: _EtfTrendMatrixRow(row: row, columns: columns),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+}
+
+class _EtfTrendMatrixHeader extends StatelessWidget {
+  const _EtfTrendMatrixHeader({required this.columns});
+
+  final List<_EtfTrendColumn> columns;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return Row(
+      children: <Widget>[
+        _EtfMatrixHeaderCell(
+          text: '流向',
+          width: 58,
+          color: palette.textSecondary,
+        ),
+        const SizedBox(width: 1),
+        ...columns.map((column) {
+          return Expanded(
+            child: _EtfMatrixHeaderCell(
+              text: column.label,
+              color: column.color,
+            ),
+          );
+        }),
+      ],
+    );
+  }
+}
+
+class _EtfTrendMatrixRow extends StatelessWidget {
+  const _EtfTrendMatrixRow({required this.row, required this.columns});
+
+  final _EtfTrendRow row;
+  final List<_EtfTrendColumn> columns;
+
+  @override
+  Widget build(BuildContext context) {
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _EtfMatrixSideCell(row: row),
+          const SizedBox(width: 1),
+          ...columns.map((column) {
+            return Expanded(
+              child: _EtfTrendMatrixCell(
+                column: column,
+                row: row,
+                items: row.itemsByColumn[column.kind] ?? const <EtfFlowItem>[],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+}
+
+class _EtfMatrixHeaderCell extends StatelessWidget {
+  const _EtfMatrixHeaderCell({
+    required this.text,
+    required this.color,
+    this.width,
+  });
+
+  final String text;
+  final Color color;
+  final double? width;
+
+  @override
+  Widget build(BuildContext context) {
+    final child = Container(
+      height: 34,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: Colors.white,
+          fontWeight: FontWeight.w900,
+        ),
+      ),
+    );
+    if (width == null) {
+      return child;
+    }
+    return SizedBox(width: width, child: child);
+  }
+}
+
+class _EtfMatrixSideCell extends StatelessWidget {
+  const _EtfMatrixSideCell({required this.row});
+
+  final _EtfTrendRow row;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 58,
+      child: Container(
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: row.color,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          row.label,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: Colors.white,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EtfTrendMatrixCell extends StatelessWidget {
+  const _EtfTrendMatrixCell({
+    required this.column,
+    required this.row,
+    required this.items,
+  });
+
+  final _EtfTrendColumn column;
+  final _EtfTrendRow row;
+  final List<EtfFlowItem> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final visibleItems = items.take(4).toList();
+    return Container(
+      constraints: const BoxConstraints(minHeight: 86),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(
+          row.color.withValues(alpha: 0.16),
+          column.color.withValues(alpha: 0.18),
+        ),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: palette.border.withValues(alpha: 0.35)),
+      ),
+      child: visibleItems.isEmpty
+          ? Center(
+              child: Text(
+                '-',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: palette.textTertiary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            )
+          : Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: visibleItems.map((item) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Text(
+                    _compactEtfDisplayName(item.name),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: palette.textPrimary,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+    );
+  }
+}
+
+enum _EtfTrendColumnKind { highMomentum, newForce, potential, highDivergence }
+
+class _EtfTrendColumn {
+  const _EtfTrendColumn({
+    required this.kind,
+    required this.label,
+    required this.color,
+  });
+
+  final _EtfTrendColumnKind kind;
+  final String label;
+  final Color color;
+}
+
+class _EtfTrendRow {
+  const _EtfTrendRow({
+    required this.label,
+    required this.color,
+    required this.itemsByColumn,
+  });
+
+  final String label;
+  final Color color;
+  final Map<_EtfTrendColumnKind, List<EtfFlowItem>> itemsByColumn;
+}
+
+List<_EtfTrendColumn> _etfTrendColumns() {
+  return const <_EtfTrendColumn>[
+    _EtfTrendColumn(
+      kind: _EtfTrendColumnKind.highMomentum,
+      label: '高量帅',
+      color: Color(0xFFE94B3E),
+    ),
+    _EtfTrendColumn(
+      kind: _EtfTrendColumnKind.newForce,
+      label: '新实力',
+      color: Color(0xFFF59E0B),
+    ),
+    _EtfTrendColumn(
+      kind: _EtfTrendColumnKind.potential,
+      label: '潜力股',
+      color: Color(0xFFFACC15),
+    ),
+    _EtfTrendColumn(
+      kind: _EtfTrendColumnKind.highDivergence,
+      label: '高兴差',
+      color: Color(0xFF22C55E),
+    ),
+  ];
+}
+
+List<_EtfTrendRow> _etfTrendRows(EtfFlowSnapshotSummary summary) {
+  return <_EtfTrendRow>[
+    _EtfTrendRow(
+      label: '流入',
+      color: const Color(0xFFE94B3E),
+      itemsByColumn: _etfTrendCellsForItems(<EtfFlowItem>[
+        ...summary.bucketItems(EtfFlowBucket.inflow),
+        ...summary.bucketItems(EtfFlowBucket.overheated),
+        ...summary.bucketItems(EtfFlowBucket.mildVolume),
+      ]),
+    ),
+    _EtfTrendRow(
+      label: '观望',
+      color: const Color(0xFF94A3B8),
+      itemsByColumn: _etfTrendCellsForItems(
+        summary.bucketItems(EtfFlowBucket.watch),
+      ),
+    ),
+    _EtfTrendRow(
+      label: '流出',
+      color: const Color(0xFF22C55E),
+      itemsByColumn: _etfTrendCellsForItems(
+        summary.bucketItems(EtfFlowBucket.outflow),
+      ),
+    ),
+  ];
+}
+
+Map<_EtfTrendColumnKind, List<EtfFlowItem>> _etfTrendCellsForItems(
+  List<EtfFlowItem> items,
+) {
+  final result = <_EtfTrendColumnKind, List<EtfFlowItem>>{
+    for (final kind in _EtfTrendColumnKind.values) kind: <EtfFlowItem>[],
+  };
+  for (final item in items) {
+    result[_etfTrendColumnForItem(item)]!.add(item);
+  }
+  for (final cellItems in result.values) {
+    cellItems.sort((left, right) => right.score.compareTo(left.score));
+  }
+  return result;
+}
+
+_EtfTrendColumnKind _etfTrendColumnForItem(EtfFlowItem item) {
+  if (item.turnoverPercentile >= 0.76 && item.changePctPercentile >= 0.68) {
+    return _EtfTrendColumnKind.highMomentum;
+  }
+  if (item.flowRatioPercentile >= 0.7 && item.changePctPercentile < 0.72) {
+    return _EtfTrendColumnKind.newForce;
+  }
+  if ((item.changePct ?? 0) < 1.5 && item.turnoverPercentile >= 0.52) {
+    return _EtfTrendColumnKind.potential;
+  }
+  return _EtfTrendColumnKind.highDivergence;
+}
+
+String _compactEtfDisplayName(String name) {
+  return name.replaceAll('ETF', '').replaceAll('交易型开放式指数证券投资基金', '').trim();
+}
+
+class _EtfBucketMatrix extends StatelessWidget {
+  const _EtfBucketMatrix({
+    required this.summary,
+    required this.selectedBucket,
+    required this.onChanged,
+  });
+
+  final EtfFlowSnapshotSummary summary;
+  final EtfFlowBucket selectedBucket;
+  final ValueChanged<EtfFlowBucket> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final tileWidth = constraints.maxWidth >= 760
+            ? (constraints.maxWidth - 24) / 5
+            : constraints.maxWidth >= 520
+            ? (constraints.maxWidth - 12) / 3
+            : (constraints.maxWidth - 12) / 2;
+        return Wrap(
+          spacing: 6,
+          runSpacing: 8,
+          children: etfFlowBucketOrder.map((bucket) {
+            final items = summary.bucketItems(bucket);
+            final selected = selectedBucket == bucket;
+            return SizedBox(
+              width: tileWidth,
+              child: _EtfBucketTile(
+                bucket: bucket,
+                count: items.length,
+                selected: selected,
+                onTap: () => onChanged(bucket),
+              ),
+            );
+          }).toList(),
+        );
+      },
+    );
+  }
+}
+
+class _EtfBucketTile extends StatelessWidget {
+  const _EtfBucketTile({
+    required this.bucket,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final EtfFlowBucket bucket;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final color = _etfBucketColor(context, bucket);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: selected ? color.withValues(alpha: 0.14) : palette.surface,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: selected ? color : palette.border.withValues(alpha: 0.6),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Icon(_etfBucketIcon(bucket), color: color, size: 20),
+            const SizedBox(height: 8),
+            Text(
+              etfFlowBucketShortLabel(bucket),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '$count只',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: color,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EtfFlowSearchField extends StatelessWidget {
+  const _EtfFlowSearchField({required this.controller});
+
+  final TextEditingController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: controller,
+      decoration: InputDecoration(
+        hintText: '搜索ETF名称、代码或方向',
+        prefixIcon: const Icon(Icons.search_rounded),
+        suffixIcon: controller.text.trim().isEmpty
+            ? null
+            : IconButton(
+                onPressed: controller.clear,
+                icon: const Icon(Icons.close_rounded),
+              ),
+      ),
+    );
+  }
+}
+
+class _EtfBucketDetailPanel extends StatelessWidget {
+  const _EtfBucketDetailPanel({
+    required this.summary,
+    required this.selectedBucket,
+    required this.query,
+    required this.showAllItems,
+    required this.onToggleShowAll,
+  });
+
+  final EtfFlowSnapshotSummary summary;
+  final EtfFlowBucket selectedBucket;
+  final String query;
+  final bool showAllItems;
+  final VoidCallback onToggleShowAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final normalizedQuery = query.trim().toLowerCase();
+    final allItems = summary.bucketItems(selectedBucket).where((item) {
+      if (normalizedQuery.isEmpty) {
+        return true;
+      }
+      return item.name.toLowerCase().contains(normalizedQuery) ||
+          item.code.toLowerCase().contains(normalizedQuery) ||
+          item.theme.toLowerCase().contains(normalizedQuery);
+    }).toList();
+    final visibleItems = showAllItems ? allItems : allItems.take(30).toList();
+    return _AppPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      etfFlowBucketLabel(selectedBucket),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      etfFlowBucketDescription(selectedBucket),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: palette.textTertiary,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              _Badge(
+                text: '${allItems.length}只',
+                background: _etfBucketColor(
+                  context,
+                  selectedBucket,
+                ).withValues(alpha: 0.12),
+                foreground: _etfBucketColor(context, selectedBucket),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (visibleItems.isEmpty)
+            Text('当前筛选下暂无ETF。', style: TextStyle(color: palette.textTertiary))
+          else
+            Column(
+              children: visibleItems
+                  .map((item) => _EtfFlowItemTile(item: item))
+                  .toList(),
+            ),
+          if (allItems.length > 30) ...<Widget>[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.center,
+              child: TextButton.icon(
+                onPressed: onToggleShowAll,
+                icon: Icon(
+                  showAllItems
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                ),
+                label: Text(showAllItems ? '收起' : '展开更多'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _EtfFlowItemTile extends StatelessWidget {
+  const _EtfFlowItemTile({required this.item});
+
+  final EtfFlowItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final flowColor = _changeColorFor(context, item.intradayMainNetFlow);
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: palette.divider)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      item.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: <Widget>[
+                        _Badge(
+                          text: item.code,
+                          background: palette.surfaceAlt,
+                          foreground: palette.textSecondary,
+                        ),
+                        _Badge(
+                          text: item.theme,
+                          background: palette.selectedSurface,
+                          foreground: palette.accentStrong,
+                        ),
+                        _Badge(
+                          text: '方向内第${item.themeRank}',
+                          background: palette.surfaceAlt,
+                          foreground: palette.textTertiary,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: '查看行情',
+                onPressed: () => _openSource(context, item.quoteUrl),
+                icon: const Icon(Icons.open_in_new_rounded),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              _EtfMiniMetric(
+                label: '涨跌幅',
+                value: _signedPercent(item.changePct),
+                color: _changeColorFor(context, item.changePct),
+              ),
+              _EtfMiniMetric(
+                label: '成交额',
+                value: _moneyAmountText(item.turnoverAmount),
+              ),
+              _EtfMiniMetric(
+                label: '主力净流',
+                value: _moneyAmountText(item.intradayMainNetFlow, signed: true),
+                color: flowColor,
+              ),
+              _EtfMiniMetric(
+                label: '净流/成交',
+                value:
+                    '${((item.netFlowTurnoverRatio ?? 0) * 100).toStringAsFixed(2)}%',
+                color: flowColor,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            item.evidence,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: palette.textTertiary,
+              height: 1.45,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EtfMiniMetric extends StatelessWidget {
+  const _EtfMiniMetric({required this.label, required this.value, this.color});
+
+  final String label;
+  final String value;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return Container(
+      constraints: const BoxConstraints(minWidth: 96),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: palette.surfaceAlt,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            label,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: color ?? palette.textPrimary,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EtfDigestPanel extends StatelessWidget {
+  const _EtfDigestPanel({required this.summary, required this.aiState});
+
+  final EtfFlowSnapshotSummary summary;
+  final EtfFlowAiDigestState aiState;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final digest = summary.digest;
+    final stateColor = _etfAiStateColor(context, aiState.status);
+    return _AppPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  digest.headline,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              _Badge(
+                text: etfFlowAiDigestStatusLabel(aiState.status),
+                background: stateColor.withValues(alpha: 0.12),
+                foreground: stateColor,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            digest.summary,
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium?.copyWith(height: 1.6),
+          ),
+          if (aiState.message.trim().isNotEmpty) ...<Widget>[
+            const SizedBox(height: 8),
+            Text(
+              aiState.message,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
+            ),
+          ],
+          if (digest.bullets.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            ...digest.bullets.map((text) => _EtfDigestLine(text: text)),
+          ],
+          if (digest.opportunities.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            Text(
+              '观察顺序',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: palette.textTertiary,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...digest.opportunities.map((text) => _EtfDigestLine(text: text)),
+          ],
+          if (digest.risks.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            Text(
+              '风险过滤',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: palette.textTertiary,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...digest.risks.map((text) => _EtfDigestLine(text: text)),
+          ],
+          if (digest.suggestedAction.trim().isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            _InlineMessage(
+              color: palette.selectedSurface,
+              icon: Icons.rule_rounded,
+              foregroundColor: palette.accentStrong,
+              text: digest.suggestedAction,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _EtfDigestLine extends StatelessWidget {
+  const _EtfDigestLine({required this.text});
+
   final String text;
 
   @override
   Widget build(BuildContext context) {
-    return _EmptyState(
-      icon: icon,
-      title: title,
-      subtitle: text,
-      actionLabel: '敬请期待',
-      onAction: () {},
+    final palette = _paletteOf(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(top: 7),
+            child: Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                color: palette.accentStrong,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(height: 1.5),
+            ),
+          ),
+        ],
+      ),
     );
   }
+}
+
+Color _etfBucketColor(BuildContext context, EtfFlowBucket bucket) {
+  final palette = _paletteOf(context);
+  switch (bucket) {
+    case EtfFlowBucket.inflow:
+      return palette.successText;
+    case EtfFlowBucket.mildVolume:
+      return palette.accentStrong;
+    case EtfFlowBucket.overheated:
+      return palette.warningText;
+    case EtfFlowBucket.outflow:
+      return palette.dangerText;
+    case EtfFlowBucket.watch:
+      return palette.textTertiary;
+  }
+}
+
+IconData _etfBucketIcon(EtfFlowBucket bucket) {
+  switch (bucket) {
+    case EtfFlowBucket.inflow:
+      return Icons.south_west_rounded;
+    case EtfFlowBucket.mildVolume:
+      return Icons.show_chart_rounded;
+    case EtfFlowBucket.overheated:
+      return Icons.local_fire_department_rounded;
+    case EtfFlowBucket.outflow:
+      return Icons.north_east_rounded;
+    case EtfFlowBucket.watch:
+      return Icons.visibility_rounded;
+  }
+}
+
+Color _etfAiStateColor(BuildContext context, EtfFlowAiDigestStatus status) {
+  final palette = _paletteOf(context);
+  switch (status) {
+    case EtfFlowAiDigestStatus.success:
+      return palette.successText;
+    case EtfFlowAiDigestStatus.generating:
+      return palette.accentStrong;
+    case EtfFlowAiDigestStatus.failed:
+      return palette.warningText;
+    case EtfFlowAiDigestStatus.notConfigured:
+      return palette.textTertiary;
+  }
+}
+
+enum _MainlineSignalTone { positive, calm, warning, danger }
+
+class _MainlineControlBar extends StatelessWidget {
+  const _MainlineControlBar({required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final selectedCode = controller.mainlineSelectedFundCode;
+    TrackedFund? selectedFund;
+    for (final fund in controller.trackedFunds) {
+      if (fund.code == selectedCode) {
+        selectedFund = fund;
+        break;
+      }
+    }
+    return _AppPanel(
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: _GlassSelect<String>(
+              selectedValue: selectedCode ?? '',
+              menuWidth: 280,
+              menuKey: const ValueKey('mainlineFundSelectorMenu'),
+              items: controller.trackedFunds
+                  .map(
+                    (fund) => _GlassSelectionItem<String>(
+                      value: fund.code,
+                      label: '${fund.name} · ${fund.code}',
+                    ),
+                  )
+                  .toList(),
+              onSelected: controller.selectMainlineFund,
+              triggerBuilder: (context, selectedItem, menuOpen, toggleMenu) {
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: toggleMenu,
+                  child: _MetaPill(
+                    icon: menuOpen
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.route_rounded,
+                    text: selectedFund == null
+                        ? '选择主线基金'
+                        : '${selectedFund.name} · ${selectedFund.code}',
+                    foreground: palette.textSecondary,
+                    background: palette.surfaceAlt,
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+          _RoundActionButton(
+            icon: controller.isRefreshingMainline
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded),
+            onTap: controller.isRefreshingMainline
+                ? null
+                : controller.refreshMainlineFund,
+            size: 44,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MainlineEmptyPanel extends StatelessWidget {
+  const _MainlineEmptyPanel({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return _AppPanel(
+      padding: const EdgeInsets.all(14),
+      child: Text(
+        text,
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: palette.textTertiary,
+          height: 1.55,
+        ),
+      ),
+    );
+  }
+}
+
+class _MainlineFundPage extends StatelessWidget {
+  const _MainlineFundPage({
+    required this.controller,
+    required this.onNavigateToFunds,
+  });
+
+  final AppController controller;
+  final VoidCallback onNavigateToFunds;
+
+  @override
+  Widget build(BuildContext context) {
+    final snapshot = controller.mainlineSignalSnapshot;
+    final palette = _paletteOf(context);
+    if (controller.trackedFunds.isEmpty) {
+      return _EmptyState(
+        icon: Icons.route_rounded,
+        title: '还没有跟踪基金',
+        subtitle: '先在基金页添加跟踪基金，主线基金会从这些基金里生成本地规则信号和回测。',
+        actionLabel: '去添加基金',
+        onAction: onNavigateToFunds,
+      );
+    }
+    if (snapshot == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          _MainlineControlBar(controller: controller),
+          const SizedBox(height: 18),
+          _InlineMessage(
+            color: palette.surfaceAlt,
+            icon: Icons.info_outline_rounded,
+            foregroundColor: palette.textSecondary,
+            text: '当前跟踪基金还没有可用快照。点击刷新后会拉取净值历史，并生成主线信号。',
+          ),
+        ],
+      );
+    }
+    final signals = snapshot.signalCards.map(_mainlineSignalFromCard).toList();
+    final strategies = snapshot.backtests
+        .map(_mainlineStrategyFromSummary)
+        .toList();
+    final trades = snapshot.trades.map(_mainlineTradeFromRecord).toList();
+    final candidates = controller.mainlineCandidates
+        .map(_mainlineCandidateFromModel)
+        .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        _MainlineControlBar(controller: controller),
+        const SizedBox(height: 18),
+        _MainlineHeroPanel(
+          snapshot: snapshot,
+          interpretation: controller.mainlineAiInterpretation,
+        ),
+        if (controller.mainlineError != null) ...<Widget>[
+          const SizedBox(height: 18),
+          _InlineMessage(
+            color: palette.warningBg,
+            icon: Icons.info_outline_rounded,
+            foregroundColor: palette.warningText,
+            text: controller.mainlineError!,
+          ),
+        ],
+        if (snapshot.capability != MainlineDataCapability.full) ...<Widget>[
+          const SizedBox(height: 18),
+          _InlineMessage(
+            color: palette.surfaceAlt,
+            icon: Icons.data_thresholding_rounded,
+            foregroundColor: palette.textSecondary,
+            text:
+                '${mainlineDataCapabilityLabel(snapshot.capability)}：当前有 ${snapshot.navPointCount} 个净值点，完整信号和候选排行需要至少 250 个点。',
+          ),
+        ],
+        if (signals.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 18),
+          const _SectionLabel('信号雷达'),
+          _MainlineSignalGrid(signals: signals),
+          const SizedBox(height: 10),
+          const _MainlineCollapsibleHelpPanel(
+            title: '信号解释',
+            children: <_MainlineHelpItem>[
+              _MainlineHelpItem('主线基因', '看这只基金自身趋势是不是够顺，不代表全市场排名。'),
+              _MainlineHelpItem('价格信号', '看当前位置是偏便宜、偏正常，还是已经偏热。'),
+              _MainlineHelpItem('动量信号', '看最近 20/60 个净值点有没有持续变强。'),
+              _MainlineHelpItem('波动信号', '看最近震荡大不大，波动越大越容易拿不住。'),
+              _MainlineHelpItem('技术信号', '看短期均线和中期均线的位置关系，辅助判断趋势。'),
+            ],
+          ),
+        ],
+        const SizedBox(height: 18),
+        const _SectionLabel('净值与主线因子'),
+        _MainlineTrendPanel(snapshot: snapshot),
+        const SizedBox(height: 10),
+        const _MainlineCollapsibleHelpPanel(
+          title: '参数解释',
+          children: <_MainlineHelpItem>[
+            _MainlineHelpItem('基金净值', '可以理解成基金价格，线往上就是净值变高。'),
+            _MainlineHelpItem('主线因子', '规则算出来的趋势强弱，越高代表越像在走主线。'),
+            _MainlineHelpItem('分位', '看现在净值在近 250 个点里算高还是低。'),
+            _MainlineHelpItem('MA20 / MA60', '短期平均线和中期平均线，用来观察趋势有没有走弱。'),
+            _MainlineHelpItem('回撤', '从阶段高点跌下来多少，数字越大说明前面跌得越狠。'),
+          ],
+        ),
+        const SizedBox(height: 18),
+        const _SectionLabel('策略表现'),
+        strategies.isEmpty
+            ? _MainlineEmptyPanel(text: '完整回测需要至少 250 个净值点。')
+            : _MainlineStrategyPanel(strategies: strategies),
+        const SizedBox(height: 18),
+        const _SectionLabel('模拟交易明细'),
+        trades.isEmpty
+            ? _MainlineEmptyPanel(text: '暂无可展示的回测交易。')
+            : _MainlineTradePanel(trades: trades),
+        const SizedBox(height: 18),
+        const _SectionLabel('已跟踪基金信号排行'),
+        candidates.isEmpty
+            ? _MainlineEmptyPanel(text: '当前没有达到完整样本门槛的跟踪基金。')
+            : _MainlineCandidatePanel(candidates: candidates),
+        const SizedBox(height: 18),
+        const _SectionLabel('AI 解读'),
+        _MainlineAiInterpretationPanel(
+          snapshot: snapshot,
+          interpretation: controller.mainlineAiInterpretation,
+          aiState: controller.mainlineAiInterpretationState,
+          onRefresh: controller.refreshMainlineAiInterpretation,
+          canRefresh:
+              controller.apiSettings.isReady &&
+              !controller.mainlineAiInterpretationState.isGenerating,
+        ),
+      ],
+    );
+  }
+}
+
+class _MainlineHeroPanel extends StatelessWidget {
+  const _MainlineHeroPanel({required this.snapshot, this.interpretation});
+
+  final MainlineFundSignalSnapshot snapshot;
+  final MainlineAiInterpretation? interpretation;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final tone = _mainlineToneFromString(
+      snapshot.signalCards.isEmpty ? 'calm' : snapshot.signalCards.first.tone,
+    );
+    final toneColor = _mainlineToneColor(context, tone);
+    return _AppPanel(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: palette.selectedSurface,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Icon(Icons.route_rounded, color: palette.accentStrong),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      snapshot.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: <Widget>[
+                        _Badge(
+                          text: snapshot.code,
+                          background: palette.surfaceAlt,
+                          foreground: palette.textSecondary,
+                        ),
+                        _Badge(
+                          text: snapshot.fundType.trim().isEmpty
+                              ? '基金'
+                              : snapshot.fundType,
+                          background: palette.selectedSurface,
+                          foreground: palette.accentStrong,
+                        ),
+                        _Badge(
+                          text: mainlineDataCapabilityLabel(
+                            snapshot.capability,
+                          ),
+                          background:
+                              snapshot.capability == MainlineDataCapability.full
+                              ? palette.successBg
+                              : palette.warningBg,
+                          foreground:
+                              snapshot.capability == MainlineDataCapability.full
+                              ? palette.successText
+                              : palette.warningText,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              _Badge(
+                text: '${mainlineSignalStatusLabel(snapshot.status)}信号',
+                background: toneColor.withValues(alpha: 0.12),
+                foreground: toneColor,
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: palette.selectedSurface,
+              borderRadius: BorderRadius.circular(18),
+              border: Border(left: BorderSide(color: palette.accent, width: 4)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  '当前判断：${interpretation?.conclusion ?? snapshot.conclusion}',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: palette.accentStrong,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  interpretation == null
+                      ? snapshot.rationale
+                      : 'AI 优先解读：${interpretation!.summary}\n规则原结论：${snapshot.conclusion}。${snapshot.rationale}',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: palette.accentStrong,
+                    height: 1.55,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          _MainlineMetricStrip(snapshot: snapshot),
+        ],
+      ),
+    );
+  }
+}
+
+class _MainlineMetricStrip extends StatelessWidget {
+  const _MainlineMetricStrip({required this.snapshot});
+
+  final MainlineFundSignalSnapshot snapshot;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 560;
+        final completedTrades = snapshot.trades.where((trade) => !trade.open);
+        final winCount = completedTrades
+            .where((trade) => trade.returnPct > 0)
+            .length;
+        final winRate = completedTrades.isEmpty
+            ? null
+            : winCount * 100 / completedTrades.length;
+        final metrics = <_MainlineMetric>[
+          _MainlineMetric(
+            '最新涨跌',
+            _signedPercent(snapshot.latestChangePct),
+            snapshot.latestNavDate ?? '最新净值',
+            valueColor: _mainlineChangeColor(context, snapshot.latestChangePct),
+          ),
+          _MainlineMetric(
+            '信号胜率',
+            winRate == null ? '--' : '${winRate.toStringAsFixed(0)}%',
+            snapshot.capability == MainlineDataCapability.full
+                ? '规则回测'
+                : '样本不足',
+          ),
+          _MainlineMetric('有效信号', '${snapshot.trades.length}次', '买入/止盈合计'),
+          _MainlineMetric('风险状态', snapshot.riskLabel, '规则引擎'),
+        ];
+        return Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: metrics.map((metric) {
+            final width = compact
+                ? (constraints.maxWidth - 8) / 2
+                : (constraints.maxWidth - 24) / 4;
+            return SizedBox(width: width, child: _MainlineMetricTile(metric));
+          }).toList(),
+        );
+      },
+    );
+  }
+}
+
+class _MainlineMetricTile extends StatelessWidget {
+  const _MainlineMetricTile(this.metric);
+
+  final _MainlineMetric metric;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final valueColor =
+        metric.valueColor ??
+        (metric.value.startsWith('-')
+            ? palette.dangerText
+            : metric.value.contains('%')
+            ? palette.successText
+            : palette.textPrimary);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: palette.surfaceAlt,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: palette.border.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            metric.label,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            metric.value,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: valueColor,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            metric.hint,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MainlineSignalGrid extends StatelessWidget {
+  const _MainlineSignalGrid({required this.signals});
+
+  final List<_MainlineSignal> signals;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = constraints.maxWidth >= 780
+            ? 5
+            : constraints.maxWidth >= 560
+            ? 3
+            : 2;
+        final width = (constraints.maxWidth - (columns - 1) * 8) / columns;
+        return Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: signals.map((signal) {
+            return SizedBox(width: width, child: _MainlineSignalCard(signal));
+          }).toList(),
+        );
+      },
+    );
+  }
+}
+
+class _MainlineSignalCard extends StatelessWidget {
+  const _MainlineSignalCard(this.signal);
+
+  final _MainlineSignal signal;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final color = _mainlineToneColor(context, signal.tone);
+    return _AppPanel(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(signal.icon, color: color, size: 17),
+              ),
+              const Spacer(),
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            signal.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: palette.textTertiary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            signal.title,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            signal.caption,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: palette.textSecondary,
+              height: 1.35,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MainlineCollapsibleHelpPanel extends StatefulWidget {
+  const _MainlineCollapsibleHelpPanel({
+    required this.title,
+    required this.children,
+  });
+
+  final String title;
+  final List<_MainlineHelpItem> children;
+
+  @override
+  State<_MainlineCollapsibleHelpPanel> createState() =>
+      _MainlineCollapsibleHelpPanelState();
+}
+
+class _MainlineCollapsibleHelpPanelState
+    extends State<_MainlineCollapsibleHelpPanel> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return _AppPanel(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: <Widget>[
+                  Icon(Icons.help_outline_rounded, color: palette.accentStrong),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    _expanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    color: palette.textTertiary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded) ...<Widget>[
+            const SizedBox(height: 10),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final columns = constraints.maxWidth >= 720
+                    ? 2
+                    : constraints.maxWidth >= 520
+                    ? 2
+                    : 1;
+                final width = columns == 1
+                    ? constraints.maxWidth
+                    : (constraints.maxWidth - 8) / 2;
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: widget.children
+                      .map(
+                        (item) => SizedBox(
+                          width: width,
+                          child: _MainlineHelpTile(item: item),
+                        ),
+                      )
+                      .toList(),
+                );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MainlineHelpTile extends StatelessWidget {
+  const _MainlineHelpTile({required this.item});
+
+  final _MainlineHelpItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: palette.surfaceAlt,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: palette.border.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            item.label,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: palette.textSecondary,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            item.description,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: palette.textTertiary,
+              height: 1.45,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MainlineTrendPanel extends StatelessWidget {
+  const _MainlineTrendPanel({required this.snapshot});
+
+  final MainlineFundSignalSnapshot snapshot;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return _AppPanel(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '波段信号图',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900),
+                ),
+              ),
+              Wrap(
+                spacing: 6,
+                children: <Widget>[
+                  _MainlineLegendDot(
+                    color: palette.accentStrong,
+                    label: '基金净值',
+                  ),
+                  const _MainlineLegendDot(
+                    color: Color(0xFFF59E0B),
+                    label: '主线因子',
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 230,
+            width: double.infinity,
+            child: CustomPaint(
+              painter: _MainlineTrendPainter(
+                palette,
+                points: snapshot.chartPoints,
+                trades: snapshot.trades,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              _Badge(
+                text: '分位 ${_compactMetricPercent(snapshot.percentile250)}',
+                background: palette.successBg,
+                foreground: palette.successText,
+              ),
+              _Badge(
+                text: 'MA20 ${_decimalText(snapshot.ma20)}',
+                background: palette.selectedSurface,
+                foreground: palette.accentStrong,
+              ),
+              _Badge(
+                text: 'MA60 ${_decimalText(snapshot.ma60)}',
+                background: palette.warningBg,
+                foreground: palette.warningText,
+              ),
+              _Badge(
+                text: '回撤 ${_compactMetricPercent(snapshot.drawdown120)}',
+                background: palette.dangerBg,
+                foreground: palette.dangerText,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MainlineLegendDot extends StatelessWidget {
+  const _MainlineLegendDot({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: _paletteOf(context).textTertiary,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MainlineTrendPainter extends CustomPainter {
+  _MainlineTrendPainter(
+    this.palette, {
+    required this.points,
+    required this.trades,
+  });
+
+  final _AppPalette palette;
+  final List<MainlineChartPoint> points;
+  final List<MainlineTradeRecord> trades;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final chart = Rect.fromLTWH(4, 12, size.width - 8, size.height - 34);
+    final gridPaint = Paint()
+      ..color = palette.divider.withValues(alpha: 0.68)
+      ..strokeWidth = 1;
+    final lowBand = Paint()..color = palette.successBg.withValues(alpha: 0.34);
+    final highBand = Paint()..color = palette.warningBg.withValues(alpha: 0.34);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(chart, const Radius.circular(14)),
+      Paint()..color = palette.surfaceAlt,
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(chart.left, chart.top, chart.width, chart.height * 0.26),
+      highBand,
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(
+        chart.left,
+        chart.bottom - chart.height * 0.28,
+        chart.width,
+        chart.height * 0.28,
+      ),
+      lowBand,
+    );
+    for (var i = 1; i <= 4; i += 1) {
+      final y = chart.top + chart.height * i / 5;
+      canvas.drawLine(Offset(chart.left, y), Offset(chart.right, y), gridPaint);
+    }
+    final displayPoints = points.length > 140
+        ? points.sublist(points.length - 140)
+        : points;
+    if (displayPoints.length >= 2) {
+      final navValues = displayPoints.map((point) => point.nav).toList();
+      final factorValues = _scaledFactorValues(displayPoints);
+      final range = _valueRange(<double>[...navValues, ...factorValues]);
+      _drawLine(
+        canvas,
+        chart,
+        navValues,
+        palette.accentStrong,
+        range: range,
+        strokeWidth: 3,
+      );
+      _drawLine(
+        canvas,
+        chart,
+        factorValues,
+        const Color(0xFFF59E0B),
+        range: range,
+      );
+      _drawTradeMarkers(canvas, chart, displayPoints, range);
+    } else {
+      _drawLabel(
+        canvas,
+        chart,
+        '净值样本不足',
+        chart.center.dy - 10,
+        palette.textTertiary,
+      );
+    }
+    _drawLabel(canvas, chart, '高位区', chart.top + 16, palette.warningText);
+    _drawLabel(canvas, chart, '低位区', chart.bottom - 30, palette.successText);
+  }
+
+  void _drawLine(
+    Canvas canvas,
+    Rect chart,
+    List<double> values,
+    Color color, {
+    required _MainlineChartRange range,
+    double strokeWidth = 2.2,
+  }) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = strokeWidth
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final path = Path();
+    for (var i = 0; i < values.length; i += 1) {
+      final point = _pointFor(chart, values, i, range);
+      if (i == 0) {
+        path.moveTo(point.dx, point.dy);
+      } else {
+        path.lineTo(point.dx, point.dy);
+      }
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  Offset _pointFor(
+    Rect chart,
+    List<double> values,
+    int index,
+    _MainlineChartRange range,
+  ) {
+    final x = chart.left + chart.width * index / (values.length - 1);
+    final normalized = ((values[index] - range.min) / (range.max - range.min))
+        .clamp(0.0, 1.0);
+    final y = chart.bottom - chart.height * normalized;
+    return Offset(x, y);
+  }
+
+  List<double> _scaledFactorValues(List<MainlineChartPoint> points) {
+    final firstNav = points.first.nav;
+    final firstFactor = points.first.factor == 0 ? 1 : points.first.factor;
+    return points
+        .map((point) => firstNav * point.factor / firstFactor)
+        .toList();
+  }
+
+  _MainlineChartRange _valueRange(List<double> values) {
+    var minValue = values.first;
+    var maxValue = values.first;
+    for (final value in values) {
+      if (value < minValue) {
+        minValue = value;
+      }
+      if (value > maxValue) {
+        maxValue = value;
+      }
+    }
+    if (maxValue == minValue) {
+      return _MainlineChartRange(minValue - 0.05, maxValue + 0.05);
+    }
+    final padding = (maxValue - minValue) * 0.12;
+    return _MainlineChartRange(minValue - padding, maxValue + padding);
+  }
+
+  void _drawTradeMarkers(
+    Canvas canvas,
+    Rect chart,
+    List<MainlineChartPoint> displayPoints,
+    _MainlineChartRange range,
+  ) {
+    final navValues = displayPoints.map((point) => point.nav).toList();
+    final indexByDate = <String, int>{
+      for (var i = 0; i < displayPoints.length; i += 1)
+        displayPoints[i].date: i,
+    };
+    for (final trade in trades.take(8)) {
+      final startIndex = indexByDate[trade.startDate];
+      if (startIndex != null) {
+        _drawSignalMarker(
+          canvas,
+          chart,
+          values: navValues,
+          range: range,
+          index: startIndex,
+          label: '买入',
+          color: palette.dangerText,
+        );
+      }
+      final endIndex = indexByDate[trade.endDate];
+      if (endIndex != null) {
+        _drawSignalMarker(
+          canvas,
+          chart,
+          values: navValues,
+          range: range,
+          index: endIndex,
+          label: trade.open ? '持有' : '止盈',
+          color: trade.open ? palette.warningText : palette.successText,
+        );
+      }
+    }
+  }
+
+  void _drawSignalMarker(
+    Canvas canvas,
+    Rect chart, {
+    required List<double> values,
+    required _MainlineChartRange range,
+    required int index,
+    required String label,
+    required Color color,
+  }) {
+    if (values.length < 2 || index < 0 || index >= values.length) {
+      return;
+    }
+    final point = _pointFor(chart, values, index, range);
+    final markerPaint = Paint()..color = color;
+    canvas.drawCircle(point, 6, Paint()..color = palette.surface);
+    canvas.drawCircle(point, 5, markerPaint);
+    final textPainter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          color: color,
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final labelOffset = Offset(
+      (point.dx - textPainter.width / 2).clamp(chart.left, chart.right),
+      point.dy + 9,
+    );
+    textPainter.paint(canvas, labelOffset);
+  }
+
+  void _drawLabel(
+    Canvas canvas,
+    Rect chart,
+    String text,
+    double y,
+    Color color,
+  ) {
+    final textPainter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: color,
+          fontSize: 16,
+          fontWeight: FontWeight.w900,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    textPainter.paint(
+      canvas,
+      Offset(chart.center.dx - textPainter.width / 2, y),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _MainlineTrendPainter oldDelegate) {
+    return oldDelegate.palette != palette ||
+        oldDelegate.points != points ||
+        oldDelegate.trades != trades;
+  }
+}
+
+class _MainlineChartRange {
+  const _MainlineChartRange(this.min, this.max);
+
+  final double min;
+  final double max;
+}
+
+class _MainlineStrategyPanel extends StatelessWidget {
+  const _MainlineStrategyPanel({required this.strategies});
+
+  final List<_MainlineStrategy> strategies;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 640;
+        return Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: strategies.map((strategy) {
+            return SizedBox(
+              width: compact
+                  ? constraints.maxWidth
+                  : (constraints.maxWidth - 10) / 2,
+              child: _MainlineStrategyCard(strategy: strategy),
+            );
+          }).toList(),
+        );
+      },
+    );
+  }
+}
+
+class _MainlineStrategyCard extends StatelessWidget {
+  const _MainlineStrategyCard({required this.strategy});
+
+  final _MainlineStrategy strategy;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final color = _mainlineToneColor(context, strategy.tone);
+    return _AppPanel(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  strategy.name,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900),
+                ),
+              ),
+              _Badge(
+                text: '${strategy.winRate.toStringAsFixed(0)}%',
+                background: color.withValues(alpha: 0.12),
+                foreground: color,
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            strategy.stance,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
+          ),
+          const SizedBox(height: 14),
+          _MainlineProgressBar(value: strategy.winRate / 100, color: color),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              _MainlineMiniMetric(label: '交易', value: '${strategy.trades}次'),
+              _MainlineMiniMetric(label: '盈利', value: '${strategy.wins}次'),
+              _MainlineMiniMetric(
+                label: '均收',
+                value: _signedPercent(strategy.avgReturn),
+                color: palette.successText,
+              ),
+              _MainlineMiniMetric(
+                label: '回撤',
+                value: _signedPercent(strategy.maxDrawdown),
+                color: palette.dangerText,
+              ),
+              _MainlineMiniMetric(
+                label: '均持',
+                value: '${strategy.avgHoldingDays}天',
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MainlineProgressBar extends StatelessWidget {
+  const _MainlineProgressBar({required this.value, required this.color});
+
+  final double value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(999),
+      child: LinearProgressIndicator(
+        value: value.clamp(0, 1),
+        minHeight: 8,
+        backgroundColor: palette.surfaceMuted,
+        valueColor: AlwaysStoppedAnimation<Color>(color),
+      ),
+    );
+  }
+}
+
+class _MainlineMiniMetric extends StatelessWidget {
+  const _MainlineMiniMetric({
+    required this.label,
+    required this.value,
+    this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return Container(
+      constraints: const BoxConstraints(minWidth: 72),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: palette.surfaceAlt,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            label,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: color ?? palette.textPrimary,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MainlineTradePanel extends StatelessWidget {
+  const _MainlineTradePanel({required this.trades});
+
+  final List<_MainlineTrade> trades;
+
+  @override
+  Widget build(BuildContext context) {
+    return _AppPanel(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+      child: _MainlineTradeList(trades: trades),
+    );
+  }
+}
+
+class _MainlineTradeList extends StatefulWidget {
+  const _MainlineTradeList({required this.trades});
+
+  final List<_MainlineTrade> trades;
+
+  @override
+  State<_MainlineTradeList> createState() => _MainlineTradeListState();
+}
+
+class _MainlineTradeListState extends State<_MainlineTradeList> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final visibleTrades = _expanded
+        ? widget.trades
+        : widget.trades.take(2).toList();
+    final totalCount = widget.trades.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        ...visibleTrades.map((trade) {
+          final isLast = trade == visibleTrades.last;
+          return Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              border: isLast
+                  ? null
+                  : Border(bottom: BorderSide(color: palette.divider)),
+            ),
+            child: _MainlineTradeRow(trade: trade),
+          );
+        }),
+        if (totalCount > 0) ...<Widget>[
+          const SizedBox(height: 8),
+          TextButton.icon(
+            key: const Key('mainline_trade_expand_toggle'),
+            onPressed: () => setState(() => _expanded = !_expanded),
+            icon: Icon(
+              _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+            ),
+            label: Text(
+              _expanded ? '收起其余 ${totalCount - 2} 条' : '展开其余 ${totalCount - 2} 条',
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _MainlineTradeRow extends StatelessWidget {
+  const _MainlineTradeRow({required this.trade});
+
+  final _MainlineTrade trade;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final color = _changeColorFor(context, trade.returnPct);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: trade.status == '持仓中'
+                ? palette.selectedSurface
+                : palette.surfaceAlt,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(
+            trade.status == '持仓中'
+                ? Icons.hourglass_top_rounded
+                : Icons.check_rounded,
+            color: trade.status == '持仓中'
+                ? palette.accentStrong
+                : palette.successText,
+            size: 19,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                trade.strategy,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${trade.startDate} 至 ${trade.endDate} · ${trade.holdingDays}天 · ${trade.status}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 10),
+        Text(
+          _signedPercent(trade.returnPct),
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+            color: color,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MainlineCandidatePanel extends StatelessWidget {
+  const _MainlineCandidatePanel({required this.candidates});
+
+  final List<_MainlineCandidateFund> candidates;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return _AppPanel(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      child: Column(
+        children: candidates.map((candidate) {
+          final isLast = candidate == candidates.last;
+          return Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              border: isLast
+                  ? null
+                  : Border(bottom: BorderSide(color: palette.divider)),
+            ),
+            child: _MainlineCandidateRow(candidate: candidate),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
+class _MainlineCandidateRow extends StatelessWidget {
+  const _MainlineCandidateRow({required this.candidate});
+
+  final _MainlineCandidateFund candidate;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final color = _mainlineToneColor(context, candidate.tone);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        CircleAvatar(
+          radius: 20,
+          backgroundColor: color.withValues(alpha: 0.12),
+          foregroundColor: color,
+          child: Text(
+            candidate.score.toString(),
+            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                candidate.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${candidate.code} · ${candidate.signal}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: <Widget>[
+            _Badge(
+              text: candidate.tag,
+              background: color.withValues(alpha: 0.12),
+              foreground: color,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _signedPercent(candidate.changePct),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: _changeColorFor(context, candidate.changePct),
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+Color _mainlineToneColor(BuildContext context, _MainlineSignalTone tone) {
+  final palette = _paletteOf(context);
+  switch (tone) {
+    case _MainlineSignalTone.positive:
+      return palette.successText;
+    case _MainlineSignalTone.calm:
+      return palette.accentStrong;
+    case _MainlineSignalTone.warning:
+      return palette.warningText;
+    case _MainlineSignalTone.danger:
+      return palette.dangerText;
+  }
+}
+
+class _MainlineAiInterpretationPanel extends StatelessWidget {
+  const _MainlineAiInterpretationPanel({
+    required this.snapshot,
+    required this.interpretation,
+    required this.aiState,
+    required this.onRefresh,
+    required this.canRefresh,
+  });
+
+  final MainlineFundSignalSnapshot snapshot;
+  final MainlineAiInterpretation? interpretation;
+  final MainlineAiInterpretationState aiState;
+  final VoidCallback onRefresh;
+  final bool canRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final current =
+        interpretation ??
+        MainlineAiInterpretation(
+          headline: '规则解读：${snapshot.conclusion}',
+          summary: snapshot.rationale,
+          conclusion: snapshot.conclusion,
+          bullets: <String>[
+            '当前信号：${mainlineSignalStatusLabel(snapshot.status)}',
+            '样本等级：${mainlineDataCapabilityLabel(snapshot.capability)}',
+          ],
+          watchItems: const <String>['先看规则结论，再看交易明细。'],
+          risks: const <String>['样本不足时不要把单条交易看太重。'],
+        );
+    final stateColor = _mainlineAiStateColor(context, aiState.status);
+    final subtitle = aiState.message.trim().isEmpty
+        ? '页面会优先展示 AI 小白解读，规则结论作为补充。'
+        : aiState.message;
+    return _AppPanel(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  current.headline,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900),
+                ),
+              ),
+              _Badge(
+                text: mainlineAiInterpretationStatusLabel(aiState.status),
+                background: stateColor.withValues(alpha: 0.12),
+                foreground: stateColor,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            current.summary,
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium?.copyWith(height: 1.55),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            subtitle,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '最终结论：${current.conclusion}',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: palette.accentStrong,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: canRefresh ? onRefresh : null,
+                icon: aiState.isGenerating
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.auto_awesome_rounded),
+                label: Text(aiState.isGenerating ? '生成中' : '重新解读'),
+              ),
+            ],
+          ),
+          if (current.bullets.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            ...current.bullets.map((text) => _MainlineHelpBullet(text: text)),
+          ],
+          if (current.watchItems.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            Text(
+              '先看这些',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: palette.textTertiary,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...current.watchItems.map(
+              (text) => _MainlineHelpBullet(text: text),
+            ),
+          ],
+          if (current.risks.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            Text(
+              '容易误读的地方',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: palette.textTertiary,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...current.risks.map((text) => _MainlineHelpBullet(text: text)),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MainlineHelpBullet extends StatelessWidget {
+  const _MainlineHelpBullet({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(top: 7),
+            child: Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                color: palette.accentStrong,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(height: 1.45),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Color _mainlineChangeColor(BuildContext context, double? value) {
+  final palette = _paletteOf(context);
+  if (value == null || value == 0) {
+    return palette.textPrimary;
+  }
+  return value > 0 ? palette.successText : palette.dangerText;
+}
+
+Color _mainlineAiStateColor(
+  BuildContext context,
+  MainlineAiInterpretationStatus status,
+) {
+  final palette = _paletteOf(context);
+  switch (status) {
+    case MainlineAiInterpretationStatus.success:
+      return palette.successText;
+    case MainlineAiInterpretationStatus.generating:
+      return palette.accentStrong;
+    case MainlineAiInterpretationStatus.failed:
+      return palette.dangerText;
+    case MainlineAiInterpretationStatus.notConfigured:
+      return palette.textTertiary;
+  }
+}
+
+_MainlineSignalTone _mainlineToneFromString(String value) {
+  switch (value) {
+    case 'positive':
+      return _MainlineSignalTone.positive;
+    case 'warning':
+      return _MainlineSignalTone.warning;
+    case 'danger':
+      return _MainlineSignalTone.danger;
+    case 'calm':
+    default:
+      return _MainlineSignalTone.calm;
+  }
+}
+
+class _MainlineHelpItem {
+  const _MainlineHelpItem(this.label, this.description);
+
+  final String label;
+  final String description;
+}
+
+IconData _mainlineSignalIcon(String label) {
+  switch (label) {
+    case '主线基因':
+      return Icons.route_rounded;
+    case '价格信号':
+      return Icons.price_check_rounded;
+    case '波动信号':
+      return Icons.monitor_heart_outlined;
+    case '动量信号':
+      return Icons.bolt_rounded;
+    case '技术信号':
+      return Icons.show_chart_rounded;
+    default:
+      return Icons.analytics_outlined;
+  }
+}
+
+_MainlineSignal _mainlineSignalFromCard(MainlineSignalCard card) {
+  return _MainlineSignal(
+    label: card.label,
+    title: card.title,
+    caption: card.caption,
+    icon: _mainlineSignalIcon(card.label),
+    tone: _mainlineToneFromString(card.tone),
+  );
+}
+
+_MainlineStrategy _mainlineStrategyFromSummary(
+  MainlineBacktestSummary summary,
+) {
+  return _MainlineStrategy(
+    name: summary.name,
+    stance: summary.stance,
+    trades: summary.trades,
+    wins: summary.wins,
+    winRate: summary.winRate,
+    avgReturn: summary.avgReturn,
+    maxDrawdown: summary.maxDrawdown,
+    avgHoldingDays: summary.avgHoldingDays,
+    tone: _mainlineToneFromString(summary.tone),
+  );
+}
+
+_MainlineTrade _mainlineTradeFromRecord(MainlineTradeRecord record) {
+  return _MainlineTrade(
+    status: record.status,
+    strategy: record.strategyName,
+    startDate: record.startDate,
+    endDate: record.endDate,
+    holdingDays: record.holdingDays,
+    returnPct: record.returnPct,
+  );
+}
+
+_MainlineCandidateFund _mainlineCandidateFromModel(
+  MainlineCandidateFund candidate,
+) {
+  return _MainlineCandidateFund(
+    name: candidate.name,
+    code: candidate.code,
+    tag: candidate.tag,
+    signal: candidate.signal,
+    score: candidate.score,
+    changePct: candidate.changePct,
+    tone: _mainlineToneFromString(candidate.tone),
+  );
+}
+
+String _compactMetricPercent(double? value) {
+  if (value == null) {
+    return '--';
+  }
+  return '${value.toStringAsFixed(1)}%';
+}
+
+class _MainlineMetric {
+  const _MainlineMetric(this.label, this.value, this.hint, {this.valueColor});
+
+  final String label;
+  final String value;
+  final String hint;
+  final Color? valueColor;
+}
+
+class _MainlineSignal {
+  const _MainlineSignal({
+    required this.label,
+    required this.title,
+    required this.caption,
+    required this.icon,
+    required this.tone,
+  });
+
+  final String label;
+  final String title;
+  final String caption;
+  final IconData icon;
+  final _MainlineSignalTone tone;
+}
+
+class _MainlineStrategy {
+  const _MainlineStrategy({
+    required this.name,
+    required this.stance,
+    required this.trades,
+    required this.wins,
+    required this.winRate,
+    required this.avgReturn,
+    required this.maxDrawdown,
+    required this.avgHoldingDays,
+    required this.tone,
+  });
+
+  final String name;
+  final String stance;
+  final int trades;
+  final int wins;
+  final double winRate;
+  final double avgReturn;
+  final double maxDrawdown;
+  final int avgHoldingDays;
+  final _MainlineSignalTone tone;
+}
+
+class _MainlineTrade {
+  const _MainlineTrade({
+    required this.status,
+    required this.strategy,
+    required this.startDate,
+    required this.endDate,
+    required this.holdingDays,
+    required this.returnPct,
+  });
+
+  final String status;
+  final String strategy;
+  final String startDate;
+  final String endDate;
+  final int holdingDays;
+  final double returnPct;
+}
+
+class _MainlineCandidateFund {
+  const _MainlineCandidateFund({
+    required this.name,
+    required this.code,
+    required this.tag,
+    required this.signal,
+    required this.score,
+    required this.changePct,
+    required this.tone,
+  });
+
+  final String name;
+  final String code;
+  final String tag;
+  final String signal;
+  final int score;
+  final double? changePct;
+  final _MainlineSignalTone tone;
 }
 
 class ManageFundsPage extends StatefulWidget {

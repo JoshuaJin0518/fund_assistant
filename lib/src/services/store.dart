@@ -40,6 +40,15 @@ abstract class AppStore {
     InvestmentSector sector = InvestmentSector.cpo,
   });
 
+  Future<String?> loadMainlineSelectedFundCode({
+    InvestmentSector sector = InvestmentSector.cpo,
+  });
+
+  Future<void> saveMainlineSelectedFundCode(
+    String? code, {
+    InvestmentSector sector = InvestmentSector.cpo,
+  });
+
   Future<CpoBrief?> loadCachedBrief({
     InvestmentSector sector = InvestmentSector.cpo,
   });
@@ -66,6 +75,12 @@ abstract class AppStore {
     List<BriefChatSession> sessions, {
     InvestmentSector sector = InvestmentSector.cpo,
   });
+
+  Future<EtfFlowSnapshotSummary?> loadCachedEtfFlowSnapshotSummary();
+
+  Future<void> saveCachedEtfFlowSnapshotSummary(
+    EtfFlowSnapshotSummary? summary,
+  );
 }
 
 abstract class FundRepository {
@@ -88,6 +103,10 @@ abstract class BriefRepository {
   });
 }
 
+abstract class EtfFlowRepository {
+  Future<EtfFlowSnapshot> fetchSnapshot();
+}
+
 class SharedPrefsAppStore implements AppStore {
   static const String _themePresetKey = 'app_theme_preset_v1';
   static const String _activeSectorKey = 'active_sector_v1';
@@ -100,10 +119,13 @@ class SharedPrefsAppStore implements AppStore {
   static const String _sectorFundsPrefix = 'tracked_funds_v2_';
   static const String _sectorSnapshotsPrefix = 'fund_snapshots_v2_';
   static const String _sectorPositionsPrefix = 'fund_positions_v2_';
+  static const String _sectorMainlineSelectedPrefix =
+      'mainline_selected_fund_v1_';
   static const String _sectorBriefPrefix = 'cached_brief_v2_';
   static const String _sectorBriefChatPrefix = 'brief_chat_v1_';
   static const String _sectorBriefChatSessionsPrefix =
       'brief_chat_sessions_v1_';
+  static const String _etfFlowSummaryKey = 'etf_flow_summary_v1';
   static const String _legacyApiKeySecureKey = 'api_key_v1';
   static const String _apiKeySecurePrefix = 'api_key_v2_';
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
@@ -345,6 +367,31 @@ class SharedPrefsAppStore implements AppStore {
   }
 
   @override
+  Future<String?> loadMainlineSelectedFundCode({
+    InvestmentSector sector = InvestmentSector.cpo,
+  }) async {
+    final prefs = await _prefs;
+    final raw = prefs.getString(_sectorKey(_sectorMainlineSelectedPrefix, sector));
+    final code = raw?.trim() ?? '';
+    return code.isEmpty ? null : code;
+  }
+
+  @override
+  Future<void> saveMainlineSelectedFundCode(
+    String? code, {
+    InvestmentSector sector = InvestmentSector.cpo,
+  }) async {
+    final prefs = await _prefs;
+    final key = _sectorKey(_sectorMainlineSelectedPrefix, sector);
+    final normalized = code?.trim() ?? '';
+    if (normalized.isEmpty) {
+      await prefs.remove(key);
+      return;
+    }
+    await prefs.setString(key, normalized);
+  }
+
+  @override
   Future<CpoBrief?> loadCachedBrief({
     InvestmentSector sector = InvestmentSector.cpo,
   }) async {
@@ -471,6 +518,32 @@ class SharedPrefsAppStore implements AppStore {
       _sectorKey(_sectorBriefChatSessionsPrefix, sector),
       jsonEncode(normalized),
     );
+  }
+
+  @override
+  Future<EtfFlowSnapshotSummary?> loadCachedEtfFlowSnapshotSummary() async {
+    final prefs = await _prefs;
+    final raw = prefs.getString(_etfFlowSummaryKey);
+    if (raw == null || raw.isEmpty) {
+      return null;
+    }
+    try {
+      return EtfFlowSnapshotSummary.decode(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> saveCachedEtfFlowSnapshotSummary(
+    EtfFlowSnapshotSummary? summary,
+  ) async {
+    final prefs = await _prefs;
+    if (summary == null) {
+      await prefs.remove(_etfFlowSummaryKey);
+      return;
+    }
+    await prefs.setString(_etfFlowSummaryKey, summary.encode());
   }
 
   String _sectorKey(String prefix, InvestmentSector sector) {

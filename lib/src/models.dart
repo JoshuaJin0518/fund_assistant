@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math' as math;
 
 enum BriefSentiment { bullish, neutral, cautious }
 
@@ -495,20 +494,20 @@ class MarketThemeHeat {
   final MarketThemeHeatState state;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'theme': theme,
-        'boardCode': boardCode,
-        'boardName': boardName,
-        'changePct': _compactNumber(changePct),
-        'turnoverYi': _compactNumber(turnoverYi),
-        'netFlowYi': _compactNumber(netFlowYi),
-        'upCount': upCount,
-        'downCount': downCount,
-        'leaderName': leaderName,
-        'leaderChangePct': _compactNumber(leaderChangePct),
-        'rawHeatScore': _compactNumber(rawHeatScore),
-        'boostHeatScore': _compactNumber(boostHeatScore),
-        'state': marketThemeHeatStateId(state),
-      };
+    'theme': theme,
+    'boardCode': boardCode,
+    'boardName': boardName,
+    'changePct': _compactNumber(changePct),
+    'turnoverYi': _compactNumber(turnoverYi),
+    'netFlowYi': _compactNumber(netFlowYi),
+    'upCount': upCount,
+    'downCount': downCount,
+    'leaderName': leaderName,
+    'leaderChangePct': _compactNumber(leaderChangePct),
+    'rawHeatScore': _compactNumber(rawHeatScore),
+    'boostHeatScore': _compactNumber(boostHeatScore),
+    'state': marketThemeHeatStateId(state),
+  };
 
   factory MarketThemeHeat.fromJson(Map<String, dynamic> json) =>
       MarketThemeHeat(
@@ -528,6 +527,894 @@ class MarketThemeHeat {
       );
 }
 
+enum EtfFlowBucket { inflow, mildVolume, overheated, outflow, watch }
+
+const List<EtfFlowBucket> etfFlowBucketOrder = <EtfFlowBucket>[
+  EtfFlowBucket.inflow,
+  EtfFlowBucket.mildVolume,
+  EtfFlowBucket.overheated,
+  EtfFlowBucket.outflow,
+  EtfFlowBucket.watch,
+];
+
+String etfFlowBucketId(EtfFlowBucket bucket) {
+  switch (bucket) {
+    case EtfFlowBucket.inflow:
+      return 'inflow';
+    case EtfFlowBucket.mildVolume:
+      return 'mild_volume';
+    case EtfFlowBucket.overheated:
+      return 'overheated';
+    case EtfFlowBucket.outflow:
+      return 'outflow';
+    case EtfFlowBucket.watch:
+      return 'watch';
+  }
+}
+
+EtfFlowBucket etfFlowBucketFromId(String? value) {
+  switch (value) {
+    case 'inflow':
+      return EtfFlowBucket.inflow;
+    case 'mild_volume':
+      return EtfFlowBucket.mildVolume;
+    case 'overheated':
+      return EtfFlowBucket.overheated;
+    case 'outflow':
+      return EtfFlowBucket.outflow;
+    case 'watch':
+    default:
+      return EtfFlowBucket.watch;
+  }
+}
+
+String etfFlowBucketLabel(EtfFlowBucket bucket) {
+  switch (bucket) {
+    case EtfFlowBucket.inflow:
+      return '资金正在进';
+    case EtfFlowBucket.mildVolume:
+      return '温和放量';
+    case EtfFlowBucket.overheated:
+      return '过热拥挤';
+    case EtfFlowBucket.outflow:
+      return '流出退潮';
+    case EtfFlowBucket.watch:
+      return '观察';
+  }
+}
+
+String etfFlowBucketShortLabel(EtfFlowBucket bucket) {
+  switch (bucket) {
+    case EtfFlowBucket.inflow:
+      return '流入';
+    case EtfFlowBucket.mildVolume:
+      return '放量';
+    case EtfFlowBucket.overheated:
+      return '过热';
+    case EtfFlowBucket.outflow:
+      return '流出';
+    case EtfFlowBucket.watch:
+      return '观察';
+  }
+}
+
+String etfFlowBucketDescription(EtfFlowBucket bucket) {
+  switch (bucket) {
+    case EtfFlowBucket.inflow:
+      return '净流/成交占比和成交额排名靠前，涨幅没有明显过热。';
+    case EtfFlowBucket.mildVolume:
+      return '涨幅不高但净流、成交同步放大，偏向资金试探。';
+    case EtfFlowBucket.overheated:
+      return '涨幅、成交额和净流强度同步靠前，需要留意拥挤交易。';
+    case EtfFlowBucket.outflow:
+      return '净流出占比高，并伴随跌幅或成交放大。';
+    case EtfFlowBucket.watch:
+      return '信号不足、冲突或流动性偏弱，暂作跟踪。';
+  }
+}
+
+enum EtfFlowAiDigestStatus { notConfigured, generating, success, failed }
+
+String etfFlowAiDigestStatusId(EtfFlowAiDigestStatus status) {
+  switch (status) {
+    case EtfFlowAiDigestStatus.notConfigured:
+      return 'not_configured';
+    case EtfFlowAiDigestStatus.generating:
+      return 'generating';
+    case EtfFlowAiDigestStatus.success:
+      return 'success';
+    case EtfFlowAiDigestStatus.failed:
+      return 'failed';
+  }
+}
+
+EtfFlowAiDigestStatus etfFlowAiDigestStatusFromId(String? value) {
+  switch (value) {
+    case 'generating':
+      return EtfFlowAiDigestStatus.generating;
+    case 'success':
+      return EtfFlowAiDigestStatus.success;
+    case 'failed':
+      return EtfFlowAiDigestStatus.failed;
+    case 'not_configured':
+    default:
+      return EtfFlowAiDigestStatus.notConfigured;
+  }
+}
+
+String etfFlowAiDigestStatusLabel(EtfFlowAiDigestStatus status) {
+  switch (status) {
+    case EtfFlowAiDigestStatus.notConfigured:
+      return '规则解读';
+    case EtfFlowAiDigestStatus.generating:
+      return 'AI生成中';
+    case EtfFlowAiDigestStatus.success:
+      return 'AI增强';
+    case EtfFlowAiDigestStatus.failed:
+      return 'AI失败';
+  }
+}
+
+class EtfFlowAiDigestState {
+  const EtfFlowAiDigestState({
+    this.status = EtfFlowAiDigestStatus.notConfigured,
+    this.message = '模型配置未完成，当前使用规则解读。',
+    this.updatedAtIso = '',
+  });
+
+  final EtfFlowAiDigestStatus status;
+  final String message;
+  final String updatedAtIso;
+
+  bool get isGenerating => status == EtfFlowAiDigestStatus.generating;
+
+  DateTime? get updatedAt =>
+      updatedAtIso.trim().isEmpty ? null : DateTime.tryParse(updatedAtIso);
+
+  EtfFlowAiDigestState copyWith({
+    EtfFlowAiDigestStatus? status,
+    String? message,
+    String? updatedAtIso,
+  }) {
+    return EtfFlowAiDigestState(
+      status: status ?? this.status,
+      message: message ?? this.message,
+      updatedAtIso: updatedAtIso ?? this.updatedAtIso,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'status': etfFlowAiDigestStatusId(status),
+      'message': message,
+      'updatedAtIso': updatedAtIso,
+    };
+  }
+
+  factory EtfFlowAiDigestState.fromJson(Map<String, dynamic> json) {
+    return EtfFlowAiDigestState(
+      status: etfFlowAiDigestStatusFromId(json['status']?.toString()),
+      message: nonEmptyOrFallback(json['message']?.toString(), '当前使用规则解读。'),
+      updatedAtIso: json['updatedAtIso']?.toString() ?? '',
+    );
+  }
+}
+
+enum MainlineAiInterpretationStatus {
+  notConfigured,
+  generating,
+  success,
+  failed,
+}
+
+String mainlineAiInterpretationStatusId(MainlineAiInterpretationStatus status) {
+  switch (status) {
+    case MainlineAiInterpretationStatus.notConfigured:
+      return 'not_configured';
+    case MainlineAiInterpretationStatus.generating:
+      return 'generating';
+    case MainlineAiInterpretationStatus.success:
+      return 'success';
+    case MainlineAiInterpretationStatus.failed:
+      return 'failed';
+  }
+}
+
+MainlineAiInterpretationStatus mainlineAiInterpretationStatusFromId(
+  String? value,
+) {
+  switch (value) {
+    case 'generating':
+      return MainlineAiInterpretationStatus.generating;
+    case 'success':
+      return MainlineAiInterpretationStatus.success;
+    case 'failed':
+      return MainlineAiInterpretationStatus.failed;
+    case 'not_configured':
+    default:
+      return MainlineAiInterpretationStatus.notConfigured;
+  }
+}
+
+String mainlineAiInterpretationStatusLabel(
+  MainlineAiInterpretationStatus status,
+) {
+  switch (status) {
+    case MainlineAiInterpretationStatus.notConfigured:
+      return '规则解读';
+    case MainlineAiInterpretationStatus.generating:
+      return 'AI生成中';
+    case MainlineAiInterpretationStatus.success:
+      return 'AI解读';
+    case MainlineAiInterpretationStatus.failed:
+      return 'AI失败';
+  }
+}
+
+class MainlineAiInterpretation {
+  const MainlineAiInterpretation({
+    required this.headline,
+    required this.summary,
+    required this.conclusion,
+    this.bullets = const <String>[],
+    this.watchItems = const <String>[],
+    this.risks = const <String>[],
+    this.updatedAtIso = '',
+  });
+
+  final String headline;
+  final String summary;
+  final String conclusion;
+  final List<String> bullets;
+  final List<String> watchItems;
+  final List<String> risks;
+  final String updatedAtIso;
+
+  DateTime? get updatedAt =>
+      updatedAtIso.trim().isEmpty ? null : DateTime.tryParse(updatedAtIso);
+
+  MainlineAiInterpretation copyWith({
+    String? headline,
+    String? summary,
+    String? conclusion,
+    List<String>? bullets,
+    List<String>? watchItems,
+    List<String>? risks,
+    String? updatedAtIso,
+  }) {
+    return MainlineAiInterpretation(
+      headline: headline ?? this.headline,
+      summary: summary ?? this.summary,
+      conclusion: conclusion ?? this.conclusion,
+      bullets: bullets ?? this.bullets,
+      watchItems: watchItems ?? this.watchItems,
+      risks: risks ?? this.risks,
+      updatedAtIso: updatedAtIso ?? this.updatedAtIso,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'headline': headline,
+      'summary': summary,
+      'conclusion': conclusion,
+      'bullets': bullets,
+      'watchItems': watchItems,
+      'risks': risks,
+      'updatedAtIso': updatedAtIso,
+    };
+  }
+
+  factory MainlineAiInterpretation.fromJson(Map<String, dynamic> json) {
+    return MainlineAiInterpretation(
+      headline: nonEmptyOrFallback(json['headline']?.toString(), '主线基金规则解读'),
+      summary: nonEmptyOrFallback(json['summary']?.toString(), '暂无解读。'),
+      conclusion: nonEmptyOrFallback(json['conclusion']?.toString(), '暂无结论。'),
+      bullets: stringListFromJson(json['bullets']).take(4).toList(),
+      watchItems: stringListFromJson(json['watchItems']).take(4).toList(),
+      risks: stringListFromJson(json['risks']).take(4).toList(),
+      updatedAtIso: json['updatedAtIso']?.toString() ?? '',
+    );
+  }
+}
+
+class MainlineAiInterpretationState {
+  const MainlineAiInterpretationState({
+    this.status = MainlineAiInterpretationStatus.notConfigured,
+    this.message = '模型配置未完成，当前使用规则解读。',
+    this.updatedAtIso = '',
+  });
+
+  final MainlineAiInterpretationStatus status;
+  final String message;
+  final String updatedAtIso;
+
+  bool get isGenerating => status == MainlineAiInterpretationStatus.generating;
+
+  DateTime? get updatedAt =>
+      updatedAtIso.trim().isEmpty ? null : DateTime.tryParse(updatedAtIso);
+
+  MainlineAiInterpretationState copyWith({
+    MainlineAiInterpretationStatus? status,
+    String? message,
+    String? updatedAtIso,
+  }) {
+    return MainlineAiInterpretationState(
+      status: status ?? this.status,
+      message: message ?? this.message,
+      updatedAtIso: updatedAtIso ?? this.updatedAtIso,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'status': mainlineAiInterpretationStatusId(status),
+      'message': message,
+      'updatedAtIso': updatedAtIso,
+    };
+  }
+
+  factory MainlineAiInterpretationState.fromJson(Map<String, dynamic> json) {
+    return MainlineAiInterpretationState(
+      status: mainlineAiInterpretationStatusFromId(json['status']?.toString()),
+      message: nonEmptyOrFallback(json['message']?.toString(), '当前使用规则解读。'),
+      updatedAtIso: json['updatedAtIso']?.toString() ?? '',
+    );
+  }
+}
+
+class EtfFlowItem {
+  const EtfFlowItem({
+    required this.code,
+    required this.market,
+    required this.name,
+    required this.quoteUrl,
+    this.changePct,
+    this.turnoverAmount,
+    this.totalMarketValue,
+    this.freeFloatMarketValue,
+    this.intradayMainNetFlow,
+    this.netFlowTurnoverRatio,
+    this.flowRatioPercentile = 0,
+    this.turnoverPercentile = 0,
+    this.changePctPercentile = 0,
+    this.flowRatioRank = 0,
+    this.turnoverRank = 0,
+    this.changePctRank = 0,
+    this.themeRank = 0,
+    this.theme = '其他',
+    this.bucket = EtfFlowBucket.watch,
+    this.score = 0,
+    this.evidence = '',
+  });
+
+  final String code;
+  final int market;
+  final String name;
+  final String quoteUrl;
+  final double? changePct;
+  final double? turnoverAmount;
+  final double? totalMarketValue;
+  final double? freeFloatMarketValue;
+  final double? intradayMainNetFlow;
+  final double? netFlowTurnoverRatio;
+  final double flowRatioPercentile;
+  final double turnoverPercentile;
+  final double changePctPercentile;
+  final int flowRatioRank;
+  final int turnoverRank;
+  final int changePctRank;
+  final int themeRank;
+  final String theme;
+  final EtfFlowBucket bucket;
+  final double score;
+  final String evidence;
+
+  bool get hasPositiveFlow => (intradayMainNetFlow ?? 0) > 0;
+
+  bool get hasNegativeFlow => (intradayMainNetFlow ?? 0) < 0;
+
+  EtfFlowItem copyWith({
+    String? code,
+    int? market,
+    String? name,
+    String? quoteUrl,
+    double? changePct,
+    double? turnoverAmount,
+    double? totalMarketValue,
+    double? freeFloatMarketValue,
+    double? intradayMainNetFlow,
+    double? netFlowTurnoverRatio,
+    double? flowRatioPercentile,
+    double? turnoverPercentile,
+    double? changePctPercentile,
+    int? flowRatioRank,
+    int? turnoverRank,
+    int? changePctRank,
+    int? themeRank,
+    String? theme,
+    EtfFlowBucket? bucket,
+    double? score,
+    String? evidence,
+  }) {
+    return EtfFlowItem(
+      code: code ?? this.code,
+      market: market ?? this.market,
+      name: name ?? this.name,
+      quoteUrl: quoteUrl ?? this.quoteUrl,
+      changePct: changePct ?? this.changePct,
+      turnoverAmount: turnoverAmount ?? this.turnoverAmount,
+      totalMarketValue: totalMarketValue ?? this.totalMarketValue,
+      freeFloatMarketValue: freeFloatMarketValue ?? this.freeFloatMarketValue,
+      intradayMainNetFlow: intradayMainNetFlow ?? this.intradayMainNetFlow,
+      netFlowTurnoverRatio: netFlowTurnoverRatio ?? this.netFlowTurnoverRatio,
+      flowRatioPercentile: flowRatioPercentile ?? this.flowRatioPercentile,
+      turnoverPercentile: turnoverPercentile ?? this.turnoverPercentile,
+      changePctPercentile: changePctPercentile ?? this.changePctPercentile,
+      flowRatioRank: flowRatioRank ?? this.flowRatioRank,
+      turnoverRank: turnoverRank ?? this.turnoverRank,
+      changePctRank: changePctRank ?? this.changePctRank,
+      themeRank: themeRank ?? this.themeRank,
+      theme: theme ?? this.theme,
+      bucket: bucket ?? this.bucket,
+      score: score ?? this.score,
+      evidence: evidence ?? this.evidence,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'code': code,
+      'market': market,
+      'name': name,
+      'quoteUrl': quoteUrl,
+      'changePct': _compactNumber(changePct),
+      'turnoverAmount': _compactNumber(turnoverAmount, 0),
+      'totalMarketValue': _compactNumber(totalMarketValue, 0),
+      'freeFloatMarketValue': _compactNumber(freeFloatMarketValue, 0),
+      'intradayMainNetFlow': _compactNumber(intradayMainNetFlow, 0),
+      'netFlowTurnoverRatio': _compactNumber(netFlowTurnoverRatio, 6),
+      'flowRatioPercentile': _compactNumber(flowRatioPercentile, 4),
+      'turnoverPercentile': _compactNumber(turnoverPercentile, 4),
+      'changePctPercentile': _compactNumber(changePctPercentile, 4),
+      'flowRatioRank': flowRatioRank,
+      'turnoverRank': turnoverRank,
+      'changePctRank': changePctRank,
+      'themeRank': themeRank,
+      'theme': theme,
+      'bucket': etfFlowBucketId(bucket),
+      'score': _compactNumber(score, 4),
+      'evidence': evidence,
+    };
+  }
+
+  Map<String, dynamic> toCompactPromptJson() {
+    return <String, dynamic>{
+      'code': code,
+      'name': name,
+      'theme': theme,
+      'bucket': etfFlowBucketLabel(bucket),
+      'changePct': _compactNumber(changePct),
+      'turnoverYi': _compactNumber((turnoverAmount ?? 0) / 100000000),
+      'mainNetFlowYi': _compactNumber((intradayMainNetFlow ?? 0) / 100000000),
+      'netFlowTurnoverRatioPct': _compactNumber(
+        (netFlowTurnoverRatio ?? 0) * 100,
+      ),
+      'score': _compactNumber(score, 2),
+      'evidence': _compactPromptText(evidence, 120),
+    };
+  }
+
+  factory EtfFlowItem.fromJson(Map<String, dynamic> json) {
+    return EtfFlowItem(
+      code: json['code']?.toString() ?? '',
+      market: intFromJson(json['market']),
+      name: json['name']?.toString() ?? '',
+      quoteUrl: json['quoteUrl']?.toString() ?? '',
+      changePct: tryParseNum(json['changePct']),
+      turnoverAmount: tryParseNum(json['turnoverAmount']),
+      totalMarketValue: tryParseNum(json['totalMarketValue']),
+      freeFloatMarketValue: tryParseNum(json['freeFloatMarketValue']),
+      intradayMainNetFlow: tryParseNum(json['intradayMainNetFlow']),
+      netFlowTurnoverRatio: tryParseNum(json['netFlowTurnoverRatio']),
+      flowRatioPercentile: tryParseNum(json['flowRatioPercentile']) ?? 0,
+      turnoverPercentile: tryParseNum(json['turnoverPercentile']) ?? 0,
+      changePctPercentile: tryParseNum(json['changePctPercentile']) ?? 0,
+      flowRatioRank: intFromJson(json['flowRatioRank']),
+      turnoverRank: intFromJson(json['turnoverRank']),
+      changePctRank: intFromJson(json['changePctRank']),
+      themeRank: intFromJson(json['themeRank']),
+      theme: nonEmptyOrFallback(json['theme']?.toString(), '其他'),
+      bucket: etfFlowBucketFromId(json['bucket']?.toString()),
+      score: tryParseNum(json['score']) ?? 0,
+      evidence: json['evidence']?.toString() ?? '',
+    );
+  }
+}
+
+class EtfThemeFlow {
+  const EtfThemeFlow({
+    required this.themeName,
+    required this.etfCount,
+    this.turnoverAmount = 0,
+    this.netFlow = 0,
+    this.risingRatio = 0,
+    this.representativeEtfs = const <String>[],
+    this.strengthScore = 0,
+  });
+
+  final String themeName;
+  final int etfCount;
+  final double turnoverAmount;
+  final double netFlow;
+  final double risingRatio;
+  final List<String> representativeEtfs;
+  final double strengthScore;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'themeName': themeName,
+      'etfCount': etfCount,
+      'turnoverAmount': _compactNumber(turnoverAmount, 0),
+      'netFlow': _compactNumber(netFlow, 0),
+      'risingRatio': _compactNumber(risingRatio, 4),
+      'representativeEtfs': representativeEtfs,
+      'strengthScore': _compactNumber(strengthScore, 4),
+    };
+  }
+
+  Map<String, dynamic> toCompactPromptJson() {
+    return <String, dynamic>{
+      'themeName': themeName,
+      'etfCount': etfCount,
+      'turnoverYi': _compactNumber(turnoverAmount / 100000000),
+      'netFlowYi': _compactNumber(netFlow / 100000000),
+      'risingRatioPct': _compactNumber(risingRatio * 100, 2),
+      'representativeEtfs': representativeEtfs.take(4).toList(),
+      'strengthScore': _compactNumber(strengthScore, 2),
+    };
+  }
+
+  factory EtfThemeFlow.fromJson(Map<String, dynamic> json) {
+    return EtfThemeFlow(
+      themeName: nonEmptyOrFallback(json['themeName']?.toString(), '其他'),
+      etfCount: intFromJson(json['etfCount']),
+      turnoverAmount: tryParseNum(json['turnoverAmount']) ?? 0,
+      netFlow: tryParseNum(json['netFlow']) ?? 0,
+      risingRatio: tryParseNum(json['risingRatio']) ?? 0,
+      representativeEtfs: stringListFromJson(json['representativeEtfs']),
+      strengthScore: tryParseNum(json['strengthScore']) ?? 0,
+    );
+  }
+}
+
+class EtfFlowDigest {
+  const EtfFlowDigest({
+    this.engine = '规则引擎',
+    required this.generatedAtIso,
+    required this.headline,
+    required this.summary,
+    this.bullets = const <String>[],
+    this.opportunities = const <String>[],
+    this.risks = const <String>[],
+    this.suggestedAction = '',
+  });
+
+  final String engine;
+  final String generatedAtIso;
+  final String headline;
+  final String summary;
+  final List<String> bullets;
+  final List<String> opportunities;
+  final List<String> risks;
+  final String suggestedAction;
+
+  DateTime get generatedAt =>
+      DateTime.tryParse(generatedAtIso) ?? DateTime.now();
+
+  EtfFlowDigest copyWith({
+    String? engine,
+    String? generatedAtIso,
+    String? headline,
+    String? summary,
+    List<String>? bullets,
+    List<String>? opportunities,
+    List<String>? risks,
+    String? suggestedAction,
+  }) {
+    return EtfFlowDigest(
+      engine: engine ?? this.engine,
+      generatedAtIso: generatedAtIso ?? this.generatedAtIso,
+      headline: headline ?? this.headline,
+      summary: summary ?? this.summary,
+      bullets: bullets ?? this.bullets,
+      opportunities: opportunities ?? this.opportunities,
+      risks: risks ?? this.risks,
+      suggestedAction: suggestedAction ?? this.suggestedAction,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'engine': engine,
+      'generatedAtIso': generatedAtIso,
+      'headline': headline,
+      'summary': summary,
+      'bullets': bullets,
+      'opportunities': opportunities,
+      'risks': risks,
+      'suggestedAction': suggestedAction,
+    };
+  }
+
+  factory EtfFlowDigest.fromJson(Map<String, dynamic> json) {
+    final nowIso = DateTime.now().toIso8601String();
+    return EtfFlowDigest(
+      engine: nonEmptyOrFallback(json['engine']?.toString(), '规则引擎'),
+      generatedAtIso: json['generatedAtIso']?.toString() ?? nowIso,
+      headline: nonEmptyOrFallback(json['headline']?.toString(), 'ETF资金矩阵已更新'),
+      summary: nonEmptyOrFallback(json['summary']?.toString(), '暂无解读。'),
+      bullets: stringListFromJson(json['bullets']),
+      opportunities: stringListFromJson(json['opportunities']),
+      risks: stringListFromJson(json['risks']),
+      suggestedAction: json['suggestedAction']?.toString() ?? '',
+    );
+  }
+}
+
+class EtfFlowSnapshotSummary {
+  const EtfFlowSnapshotSummary({
+    required this.updatedAtIso,
+    required this.totalCount,
+    required this.totalTurnoverAmount,
+    required this.totalNetFlow,
+    required this.upCount,
+    required this.downCount,
+    required this.inflowCount,
+    required this.outflowCount,
+    required this.themes,
+    required this.buckets,
+    required this.digest,
+    this.sourceStatuses = const <SourceStatus>[],
+  });
+
+  final String updatedAtIso;
+  final int totalCount;
+  final double totalTurnoverAmount;
+  final double totalNetFlow;
+  final int upCount;
+  final int downCount;
+  final int inflowCount;
+  final int outflowCount;
+  final List<EtfThemeFlow> themes;
+  final Map<EtfFlowBucket, List<EtfFlowItem>> buckets;
+  final EtfFlowDigest digest;
+  final List<SourceStatus> sourceStatuses;
+
+  DateTime get updatedAt => DateTime.tryParse(updatedAtIso) ?? DateTime.now();
+
+  DataQuality get dataQuality => dataQualityFromSourceStatuses(sourceStatuses);
+
+  bool get hasData => totalCount > 0;
+
+  double get risingRatio => totalCount <= 0 ? 0 : upCount / totalCount;
+
+  List<EtfFlowItem> bucketItems(EtfFlowBucket bucket) {
+    return buckets[bucket] ?? const <EtfFlowItem>[];
+  }
+
+  EtfFlowSnapshotSummary copyWith({
+    String? updatedAtIso,
+    int? totalCount,
+    double? totalTurnoverAmount,
+    double? totalNetFlow,
+    int? upCount,
+    int? downCount,
+    int? inflowCount,
+    int? outflowCount,
+    List<EtfThemeFlow>? themes,
+    Map<EtfFlowBucket, List<EtfFlowItem>>? buckets,
+    EtfFlowDigest? digest,
+    List<SourceStatus>? sourceStatuses,
+  }) {
+    return EtfFlowSnapshotSummary(
+      updatedAtIso: updatedAtIso ?? this.updatedAtIso,
+      totalCount: totalCount ?? this.totalCount,
+      totalTurnoverAmount: totalTurnoverAmount ?? this.totalTurnoverAmount,
+      totalNetFlow: totalNetFlow ?? this.totalNetFlow,
+      upCount: upCount ?? this.upCount,
+      downCount: downCount ?? this.downCount,
+      inflowCount: inflowCount ?? this.inflowCount,
+      outflowCount: outflowCount ?? this.outflowCount,
+      themes: themes ?? this.themes,
+      buckets: buckets ?? this.buckets,
+      digest: digest ?? this.digest,
+      sourceStatuses: sourceStatuses ?? this.sourceStatuses,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'updatedAtIso': updatedAtIso,
+      'totalCount': totalCount,
+      'totalTurnoverAmount': _compactNumber(totalTurnoverAmount, 0),
+      'totalNetFlow': _compactNumber(totalNetFlow, 0),
+      'upCount': upCount,
+      'downCount': downCount,
+      'inflowCount': inflowCount,
+      'outflowCount': outflowCount,
+      'themes': themes.map((theme) => theme.toJson()).toList(),
+      'buckets': <String, dynamic>{
+        for (final bucket in etfFlowBucketOrder)
+          etfFlowBucketId(bucket): bucketItems(
+            bucket,
+          ).map((item) => item.toJson()).toList(),
+      },
+      'digest': digest.toJson(),
+      'sourceStatuses': sourceStatuses
+          .map((status) => status.toJson())
+          .toList(),
+    };
+  }
+
+  Map<String, dynamic> toCompactPromptJson() {
+    return <String, dynamic>{
+      'updatedAtIso': updatedAtIso,
+      'overview': <String, dynamic>{
+        'totalCount': totalCount,
+        'totalTurnoverYi': _compactNumber(totalTurnoverAmount / 100000000),
+        'totalNetFlowYi': _compactNumber(totalNetFlow / 100000000),
+        'risingRatioPct': _compactNumber(risingRatio * 100, 2),
+        'inflowCount': inflowCount,
+        'outflowCount': outflowCount,
+      },
+      'themes': themes.take(10).map((theme) {
+        return theme.toCompactPromptJson();
+      }).toList(),
+      'buckets': <String, dynamic>{
+        for (final bucket in etfFlowBucketOrder)
+          etfFlowBucketLabel(bucket): bucketItems(
+            bucket,
+          ).take(8).map((item) => item.toCompactPromptJson()).toList(),
+      },
+      'ruleDigest': digest.toJson(),
+      'sourceStatuses': sourceStatuses.map(_compactSourceStatusJson).toList(),
+    };
+  }
+
+  String encode() {
+    return jsonEncode(toJson());
+  }
+
+  factory EtfFlowSnapshotSummary.decode(String value) {
+    return EtfFlowSnapshotSummary.fromJson(
+      Map<String, dynamic>.from(jsonDecode(value) as Map),
+    );
+  }
+
+  factory EtfFlowSnapshotSummary.fromJson(Map<String, dynamic> json) {
+    final rawBuckets = json['buckets'] is Map
+        ? Map<String, dynamic>.from(json['buckets'] as Map)
+        : <String, dynamic>{};
+    return EtfFlowSnapshotSummary(
+      updatedAtIso:
+          json['updatedAtIso']?.toString() ?? DateTime.now().toIso8601String(),
+      totalCount: intFromJson(json['totalCount']),
+      totalTurnoverAmount: tryParseNum(json['totalTurnoverAmount']) ?? 0,
+      totalNetFlow: tryParseNum(json['totalNetFlow']) ?? 0,
+      upCount: intFromJson(json['upCount']),
+      downCount: intFromJson(json['downCount']),
+      inflowCount: intFromJson(json['inflowCount']),
+      outflowCount: intFromJson(json['outflowCount']),
+      themes: (json['themes'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map((entry) {
+            return EtfThemeFlow.fromJson(Map<String, dynamic>.from(entry));
+          })
+          .toList(),
+      buckets: <EtfFlowBucket, List<EtfFlowItem>>{
+        for (final bucket in etfFlowBucketOrder)
+          bucket:
+              (rawBuckets[etfFlowBucketId(bucket)] as List<dynamic>? ??
+                      <dynamic>[])
+                  .whereType<Map>()
+                  .map((entry) {
+                    return EtfFlowItem.fromJson(
+                      Map<String, dynamic>.from(entry),
+                    );
+                  })
+                  .toList(),
+      },
+      digest: json['digest'] is Map
+          ? EtfFlowDigest.fromJson(
+              Map<String, dynamic>.from(json['digest'] as Map),
+            )
+          : EtfFlowDigest(
+              generatedAtIso: DateTime.now().toIso8601String(),
+              headline: 'ETF资金矩阵已更新',
+              summary: '暂无解读。',
+            ),
+      sourceStatuses: (json['sourceStatuses'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map((entry) {
+            return SourceStatus.fromJson(Map<String, dynamic>.from(entry));
+          })
+          .toList(),
+    );
+  }
+}
+
+class EtfFlowSnapshot {
+  const EtfFlowSnapshot({
+    required this.updatedAt,
+    required this.items,
+    required this.themes,
+    required this.buckets,
+    required this.digest,
+    this.sourceStatuses = const <SourceStatus>[],
+  });
+
+  final DateTime updatedAt;
+  final List<EtfFlowItem> items;
+  final List<EtfThemeFlow> themes;
+  final Map<EtfFlowBucket, List<EtfFlowItem>> buckets;
+  final EtfFlowDigest digest;
+  final List<SourceStatus> sourceStatuses;
+
+  EtfFlowSnapshot copyWith({
+    DateTime? updatedAt,
+    List<EtfFlowItem>? items,
+    List<EtfThemeFlow>? themes,
+    Map<EtfFlowBucket, List<EtfFlowItem>>? buckets,
+    EtfFlowDigest? digest,
+    List<SourceStatus>? sourceStatuses,
+  }) {
+    return EtfFlowSnapshot(
+      updatedAt: updatedAt ?? this.updatedAt,
+      items: items ?? this.items,
+      themes: themes ?? this.themes,
+      buckets: buckets ?? this.buckets,
+      digest: digest ?? this.digest,
+      sourceStatuses: sourceStatuses ?? this.sourceStatuses,
+    );
+  }
+
+  EtfFlowSnapshotSummary toCachedSummary({int bucketLimit = 50}) {
+    final effectiveLimit = bucketLimit <= 0 ? 50 : bucketLimit;
+    final totalTurnover = items.fold<double>(
+      0,
+      (sum, item) => sum + (item.turnoverAmount ?? 0),
+    );
+    final totalNetFlow = items.fold<double>(
+      0,
+      (sum, item) => sum + (item.intradayMainNetFlow ?? 0),
+    );
+    return EtfFlowSnapshotSummary(
+      updatedAtIso: updatedAt.toIso8601String(),
+      totalCount: items.length,
+      totalTurnoverAmount: totalTurnover,
+      totalNetFlow: totalNetFlow,
+      upCount: items.where((item) => (item.changePct ?? 0) > 0).length,
+      downCount: items.where((item) => (item.changePct ?? 0) < 0).length,
+      inflowCount: items
+          .where((item) => (item.intradayMainNetFlow ?? 0) > 0)
+          .length,
+      outflowCount: items
+          .where((item) => (item.intradayMainNetFlow ?? 0) < 0)
+          .length,
+      themes: themes.take(30).toList(),
+      buckets: <EtfFlowBucket, List<EtfFlowItem>>{
+        for (final bucket in etfFlowBucketOrder)
+          bucket: (buckets[bucket] ?? const <EtfFlowItem>[])
+              .take(effectiveLimit)
+              .toList(),
+      },
+      digest: digest,
+      sourceStatuses: sourceStatuses,
+    );
+  }
+}
+
 class Result<T, W> {
   const Result(this.value, {this.warnings = const []});
 
@@ -536,7 +1423,6 @@ class Result<T, W> {
 
   bool get hasWarnings => warnings.isNotEmpty;
 }
-
 
 class FundAiAssistState {
   const FundAiAssistState({
@@ -1241,6 +2127,514 @@ class FundSnapshot {
   }
 }
 
+enum MainlineDataCapability { basicOnly, shortSignal, partialSignal, full }
+
+String mainlineDataCapabilityId(MainlineDataCapability capability) {
+  switch (capability) {
+    case MainlineDataCapability.basicOnly:
+      return 'basic_only';
+    case MainlineDataCapability.shortSignal:
+      return 'short_signal';
+    case MainlineDataCapability.partialSignal:
+      return 'partial_signal';
+    case MainlineDataCapability.full:
+      return 'full';
+  }
+}
+
+MainlineDataCapability mainlineDataCapabilityFromId(String? value) {
+  switch (value) {
+    case 'short_signal':
+      return MainlineDataCapability.shortSignal;
+    case 'partial_signal':
+      return MainlineDataCapability.partialSignal;
+    case 'full':
+      return MainlineDataCapability.full;
+    case 'basic_only':
+    default:
+      return MainlineDataCapability.basicOnly;
+  }
+}
+
+String mainlineDataCapabilityLabel(MainlineDataCapability capability) {
+  switch (capability) {
+    case MainlineDataCapability.basicOnly:
+      return '数据不足';
+    case MainlineDataCapability.shortSignal:
+      return '短线样本';
+    case MainlineDataCapability.partialSignal:
+      return '样本不足';
+    case MainlineDataCapability.full:
+      return '完整样本';
+  }
+}
+
+enum MainlineSignalStatus {
+  oversold,
+  overheated,
+  holding,
+  starting,
+  safe,
+  watch,
+  insufficient,
+}
+
+String mainlineSignalStatusId(MainlineSignalStatus status) {
+  switch (status) {
+    case MainlineSignalStatus.oversold:
+      return 'oversold';
+    case MainlineSignalStatus.overheated:
+      return 'overheated';
+    case MainlineSignalStatus.holding:
+      return 'holding';
+    case MainlineSignalStatus.starting:
+      return 'starting';
+    case MainlineSignalStatus.safe:
+      return 'safe';
+    case MainlineSignalStatus.watch:
+      return 'watch';
+    case MainlineSignalStatus.insufficient:
+      return 'insufficient';
+  }
+}
+
+MainlineSignalStatus mainlineSignalStatusFromId(String? value) {
+  switch (value) {
+    case 'oversold':
+      return MainlineSignalStatus.oversold;
+    case 'overheated':
+      return MainlineSignalStatus.overheated;
+    case 'holding':
+      return MainlineSignalStatus.holding;
+    case 'starting':
+      return MainlineSignalStatus.starting;
+    case 'safe':
+      return MainlineSignalStatus.safe;
+    case 'watch':
+      return MainlineSignalStatus.watch;
+    case 'insufficient':
+    default:
+      return MainlineSignalStatus.insufficient;
+  }
+}
+
+String mainlineSignalStatusLabel(MainlineSignalStatus status) {
+  switch (status) {
+    case MainlineSignalStatus.oversold:
+      return '超跌';
+    case MainlineSignalStatus.overheated:
+      return '过热';
+    case MainlineSignalStatus.holding:
+      return '持有';
+    case MainlineSignalStatus.starting:
+      return '启动';
+    case MainlineSignalStatus.safe:
+      return '低位/安全';
+    case MainlineSignalStatus.watch:
+      return '观察';
+    case MainlineSignalStatus.insufficient:
+      return '数据不足';
+  }
+}
+
+class MainlineChartPoint {
+  const MainlineChartPoint({
+    required this.date,
+    required this.nav,
+    required this.factor,
+  });
+
+  final String date;
+  final double nav;
+  final double factor;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{'date': date, 'nav': nav, 'factor': factor};
+  }
+
+  factory MainlineChartPoint.fromJson(Map<String, dynamic> json) {
+    return MainlineChartPoint(
+      date: json['date']?.toString() ?? '',
+      nav: tryParseNum(json['nav']) ?? 0,
+      factor: tryParseNum(json['factor']) ?? 0,
+    );
+  }
+}
+
+class MainlineSignalCard {
+  const MainlineSignalCard({
+    required this.label,
+    required this.title,
+    required this.caption,
+    required this.tone,
+    this.score,
+  });
+
+  final String label;
+  final String title;
+  final String caption;
+  final String tone;
+  final double? score;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'label': label,
+      'title': title,
+      'caption': caption,
+      'tone': tone,
+      'score': score,
+    };
+  }
+
+  factory MainlineSignalCard.fromJson(Map<String, dynamic> json) {
+    return MainlineSignalCard(
+      label: json['label']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      caption: json['caption']?.toString() ?? '',
+      tone: json['tone']?.toString() ?? 'calm',
+      score: tryParseNum(json['score']),
+    );
+  }
+}
+
+class MainlineTradeRecord {
+  const MainlineTradeRecord({
+    required this.strategyName,
+    required this.status,
+    required this.startDate,
+    required this.endDate,
+    required this.holdingDays,
+    required this.returnPct,
+    required this.open,
+  });
+
+  final String strategyName;
+  final String status;
+  final String startDate;
+  final String endDate;
+  final int holdingDays;
+  final double returnPct;
+  final bool open;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'strategyName': strategyName,
+      'status': status,
+      'startDate': startDate,
+      'endDate': endDate,
+      'holdingDays': holdingDays,
+      'returnPct': returnPct,
+      'open': open,
+    };
+  }
+
+  factory MainlineTradeRecord.fromJson(Map<String, dynamic> json) {
+    return MainlineTradeRecord(
+      strategyName: json['strategyName']?.toString() ?? '',
+      status: json['status']?.toString() ?? '',
+      startDate: json['startDate']?.toString() ?? '',
+      endDate: json['endDate']?.toString() ?? '',
+      holdingDays: intFromJson(json['holdingDays']),
+      returnPct: tryParseNum(json['returnPct']) ?? 0,
+      open: json['open'] == true,
+    );
+  }
+}
+
+class MainlineBacktestSummary {
+  const MainlineBacktestSummary({
+    required this.name,
+    required this.stance,
+    required this.trades,
+    required this.wins,
+    required this.winRate,
+    required this.avgReturn,
+    required this.maxDrawdown,
+    required this.avgHoldingDays,
+    required this.tone,
+    this.records = const <MainlineTradeRecord>[],
+  });
+
+  final String name;
+  final String stance;
+  final int trades;
+  final int wins;
+  final double winRate;
+  final double avgReturn;
+  final double maxDrawdown;
+  final int avgHoldingDays;
+  final String tone;
+  final List<MainlineTradeRecord> records;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'name': name,
+      'stance': stance,
+      'trades': trades,
+      'wins': wins,
+      'winRate': winRate,
+      'avgReturn': avgReturn,
+      'maxDrawdown': maxDrawdown,
+      'avgHoldingDays': avgHoldingDays,
+      'tone': tone,
+      'records': records.map((record) => record.toJson()).toList(),
+    };
+  }
+
+  factory MainlineBacktestSummary.fromJson(Map<String, dynamic> json) {
+    return MainlineBacktestSummary(
+      name: json['name']?.toString() ?? '',
+      stance: json['stance']?.toString() ?? '',
+      trades: intFromJson(json['trades']),
+      wins: intFromJson(json['wins']),
+      winRate: tryParseNum(json['winRate']) ?? 0,
+      avgReturn: tryParseNum(json['avgReturn']) ?? 0,
+      maxDrawdown: tryParseNum(json['maxDrawdown']) ?? 0,
+      avgHoldingDays: intFromJson(json['avgHoldingDays']),
+      tone: json['tone']?.toString() ?? 'calm',
+      records: (json['records'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) =>
+                MainlineTradeRecord.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(),
+    );
+  }
+}
+
+class MainlineCandidateFund {
+  const MainlineCandidateFund({
+    required this.code,
+    required this.name,
+    required this.tag,
+    required this.signal,
+    required this.score,
+    required this.changePct,
+    required this.tone,
+  });
+
+  final String code;
+  final String name;
+  final String tag;
+  final String signal;
+  final int score;
+  final double? changePct;
+  final String tone;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'code': code,
+      'name': name,
+      'tag': tag,
+      'signal': signal,
+      'score': score,
+      'changePct': changePct,
+      'tone': tone,
+    };
+  }
+
+  factory MainlineCandidateFund.fromJson(Map<String, dynamic> json) {
+    return MainlineCandidateFund(
+      code: json['code']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      tag: json['tag']?.toString() ?? '',
+      signal: json['signal']?.toString() ?? '',
+      score: scoreFromJson(json['score']),
+      changePct: tryParseNum(json['changePct']),
+      tone: json['tone']?.toString() ?? 'calm',
+    );
+  }
+}
+
+class MainlineFundSignalSnapshot {
+  const MainlineFundSignalSnapshot({
+    required this.code,
+    required this.name,
+    required this.fundType,
+    required this.capability,
+    required this.status,
+    required this.conclusion,
+    required this.rationale,
+    required this.navPointCount,
+    this.latestNav,
+    this.latestNavDate,
+    this.latestChangePct,
+    this.percentile250,
+    this.momentum20,
+    this.momentum60,
+    this.volatility20,
+    this.drawdown120,
+    this.ma20,
+    this.ma60,
+    this.riskLabel = '未知',
+    this.signalCards = const <MainlineSignalCard>[],
+    this.backtests = const <MainlineBacktestSummary>[],
+    this.trades = const <MainlineTradeRecord>[],
+    this.chartPoints = const <MainlineChartPoint>[],
+  });
+
+  final String code;
+  final String name;
+  final String fundType;
+  final MainlineDataCapability capability;
+  final MainlineSignalStatus status;
+  final String conclusion;
+  final String rationale;
+  final int navPointCount;
+  final double? latestNav;
+  final String? latestNavDate;
+  final double? latestChangePct;
+  final double? percentile250;
+  final double? momentum20;
+  final double? momentum60;
+  final double? volatility20;
+  final double? drawdown120;
+  final double? ma20;
+  final double? ma60;
+  final String riskLabel;
+  final List<MainlineSignalCard> signalCards;
+  final List<MainlineBacktestSummary> backtests;
+  final List<MainlineTradeRecord> trades;
+  final List<MainlineChartPoint> chartPoints;
+
+  bool get hasFullSignal => capability == MainlineDataCapability.full;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'code': code,
+      'name': name,
+      'fundType': fundType,
+      'capability': mainlineDataCapabilityId(capability),
+      'status': mainlineSignalStatusId(status),
+      'conclusion': conclusion,
+      'rationale': rationale,
+      'navPointCount': navPointCount,
+      'latestNav': latestNav,
+      'latestNavDate': latestNavDate,
+      'latestChangePct': latestChangePct,
+      'percentile250': percentile250,
+      'momentum20': momentum20,
+      'momentum60': momentum60,
+      'volatility20': volatility20,
+      'drawdown120': drawdown120,
+      'ma20': ma20,
+      'ma60': ma60,
+      'riskLabel': riskLabel,
+      'signalCards': signalCards.map((card) => card.toJson()).toList(),
+      'backtests': backtests.map((summary) => summary.toJson()).toList(),
+      'trades': trades.map((record) => record.toJson()).toList(),
+      'chartPoints': chartPoints.map((point) => point.toJson()).toList(),
+    };
+  }
+
+  factory MainlineFundSignalSnapshot.fromJson(Map<String, dynamic> json) {
+    return MainlineFundSignalSnapshot(
+      code: json['code']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      fundType: json['fundType']?.toString() ?? '',
+      capability: mainlineDataCapabilityFromId(json['capability']?.toString()),
+      status: mainlineSignalStatusFromId(json['status']?.toString()),
+      conclusion: json['conclusion']?.toString() ?? '',
+      rationale: json['rationale']?.toString() ?? '',
+      navPointCount: intFromJson(json['navPointCount']),
+      latestNav: tryParseNum(json['latestNav']),
+      latestNavDate: json['latestNavDate']?.toString(),
+      latestChangePct: tryParseNum(json['latestChangePct']),
+      percentile250: tryParseNum(json['percentile250']),
+      momentum20: tryParseNum(json['momentum20']),
+      momentum60: tryParseNum(json['momentum60']),
+      volatility20: tryParseNum(json['volatility20']),
+      drawdown120: tryParseNum(json['drawdown120']),
+      ma20: tryParseNum(json['ma20']),
+      ma60: tryParseNum(json['ma60']),
+      riskLabel: json['riskLabel']?.toString() ?? '未知',
+      signalCards: (json['signalCards'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) =>
+                MainlineSignalCard.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(),
+      backtests: (json['backtests'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) => MainlineBacktestSummary.fromJson(
+              Map<String, dynamic>.from(entry),
+            ),
+          )
+          .toList(),
+      trades: (json['trades'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) =>
+                MainlineTradeRecord.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(),
+      chartPoints: (json['chartPoints'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) =>
+                MainlineChartPoint.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(),
+    );
+  }
+
+  Map<String, dynamic> toCompactPromptJson() {
+    return <String, dynamic>{
+      'code': code,
+      'name': name,
+      'fundType': fundType,
+      'sample': <String, dynamic>{
+        'capability': mainlineDataCapabilityLabel(capability),
+        'navPointCount': navPointCount,
+      },
+      'ruleConclusion': <String, dynamic>{
+        'status': mainlineSignalStatusLabel(status),
+        'conclusion': conclusion,
+        'rationale': rationale,
+        'riskLabel': riskLabel,
+      },
+      'metrics': <String, dynamic>{
+        'latestNav': _compactNumber(latestNav),
+        'latestNavDate': latestNavDate,
+        'latestChangePct': _compactNumber(latestChangePct, 2),
+        'percentile250': _compactNumber(percentile250, 2),
+        'momentum20': _compactNumber(momentum20, 2),
+        'momentum60': _compactNumber(momentum60, 2),
+        'volatility20': _compactNumber(volatility20, 2),
+        'drawdown120': _compactNumber(drawdown120, 2),
+        'ma20': _compactNumber(ma20),
+        'ma60': _compactNumber(ma60),
+      },
+      'signals': signalCards.map((card) => card.toJson()).toList(),
+      'backtests': backtests.map((summary) {
+        return <String, dynamic>{
+          'name': summary.name,
+          'stance': summary.stance,
+          'trades': summary.trades,
+          'wins': summary.wins,
+          'winRate': _compactNumber(summary.winRate, 2),
+          'avgReturn': _compactNumber(summary.avgReturn, 2),
+          'maxDrawdown': _compactNumber(summary.maxDrawdown, 2),
+          'avgHoldingDays': summary.avgHoldingDays,
+        };
+      }).toList(),
+      'recentTrades': trades.reversed.take(8).map((record) {
+        return <String, dynamic>{
+          'strategyName': record.strategyName,
+          'status': record.status,
+          'startDate': record.startDate,
+          'endDate': record.endDate,
+          'holdingDays': record.holdingDays,
+          'returnPct': _compactNumber(record.returnPct, 2),
+          'open': record.open,
+        };
+      }).toList(),
+    };
+  }
+}
 
 Map<String, dynamic> _compactFundNavSummary(List<FundNavPoint> history) {
   final ordered = history

@@ -87,6 +87,264 @@ class OpenAiCompatibleLlmService {
     );
   }
 
+  Future<EtfFlowDigest> generateEtfFlowDigest({
+    required EtfFlowSnapshotSummary summary,
+    required ApiSettings settings,
+  }) async {
+    if (!settings.isReady) {
+      return summary.digest;
+    }
+    final endpoint = _normalizeEndpoint(settings.baseUrl);
+    final uri = Uri.parse(endpoint);
+    final response = await _postChatCompletions(
+      uri,
+      settings: settings.copyWith(enableWebSearch: false),
+      body: _applyModelCapabilityOptions(<String, dynamic>{
+        'model': settings.model,
+        'temperature': 0.15,
+        'stream': false,
+        'messages': <Map<String, String>>[
+          <String, String>{
+            'role': 'system',
+            'content':
+                '你是ETF盘中资金矩阵解读器。只基于输入的结构化ETF资金材料输出，不能编造材料外行情、估值或新闻。不要给确定性收益承诺。',
+          },
+          <String, String>{
+            'role': 'user',
+            'content': _buildEtfFlowDigestPrompt(summary),
+          },
+        ],
+      }, settings.copyWith(enableWebSearch: false)),
+      timeout: const Duration(seconds: 60),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(_buildModelHttpError(response));
+    }
+    return parseEtfFlowDigestResponse(
+      _extractChatCompletionText(response),
+      fallback: summary.digest,
+    );
+  }
+
+  Future<MainlineAiInterpretation> generateMainlineFundInterpretation({
+    required MainlineFundSignalSnapshot snapshot,
+    required ApiSettings settings,
+  }) async {
+    final fallback = _mainlineRuleInterpretation(snapshot);
+    if (!settings.isReady) {
+      return fallback;
+    }
+    final endpoint = _normalizeEndpoint(settings.baseUrl);
+    final uri = Uri.parse(endpoint);
+    final response = await _postChatCompletions(
+      uri,
+      settings: settings.copyWith(enableWebSearch: false),
+      body: _applyModelCapabilityOptions(<String, dynamic>{
+        'model': settings.model,
+        'temperature': 0.1,
+        'stream': false,
+        'messages': <Map<String, String>>[
+          <String, String>{
+            'role': 'system',
+            'content':
+                '你是主线基金规则结果解读器。只能基于输入的基金净值规则、回测摘要和交易记录解释，不要补充外部行情、新闻、估值或收益承诺。若规则结论互相冲突，请给出一个更适合小白理解的最终结论，并说明冲突来自哪里。',
+          },
+          <String, String>{
+            'role': 'user',
+            'content': _buildMainlineInterpretationPrompt(snapshot),
+          },
+        ],
+      }, settings.copyWith(enableWebSearch: false)),
+      timeout: const Duration(seconds: 60),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(_buildModelHttpError(response));
+    }
+    return parseMainlineInterpretationResponse(
+      _extractChatCompletionText(response),
+      fallback: fallback,
+    );
+  }
+
+  @visibleForTesting
+  MainlineAiInterpretation parseMainlineInterpretationResponse(
+    String responseText, {
+    required MainlineAiInterpretation fallback,
+  }) {
+    final jsonText = _extractJsonObject(responseText);
+    if (jsonText == null) {
+      final normalized = responseText.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (normalized.isEmpty) {
+        throw const FormatException('主线基金模型未返回文本');
+      }
+      return fallback.copyWith(
+        headline: 'AI 解读',
+        summary: _truncate(normalized, 260),
+        conclusion: _truncate(normalized, 80),
+        updatedAtIso: DateTime.now().toIso8601String(),
+      );
+    }
+    final decoded = jsonDecode(jsonText);
+    if (decoded is! Map) {
+      throw const FormatException('主线基金模型 JSON 格式错误');
+    }
+    final json = Map<String, dynamic>.from(decoded);
+    return MainlineAiInterpretation(
+      headline: nonEmptyOrFallback(
+        json['headline']?.toString(),
+        fallback.headline,
+      ),
+      summary: nonEmptyOrFallback(
+        json['summary']?.toString(),
+        fallback.summary,
+      ),
+      conclusion: nonEmptyOrFallback(
+        json['conclusion']?.toString(),
+        fallback.conclusion,
+      ),
+      bullets: stringListFromJson(json['bullets']).isEmpty
+          ? fallback.bullets
+          : stringListFromJson(json['bullets']).take(4).toList(),
+      watchItems: stringListFromJson(json['watchItems']).isEmpty
+          ? fallback.watchItems
+          : stringListFromJson(json['watchItems']).take(4).toList(),
+      risks: stringListFromJson(json['risks']).isEmpty
+          ? fallback.risks
+          : stringListFromJson(json['risks']).take(4).toList(),
+      updatedAtIso: DateTime.now().toIso8601String(),
+    );
+  }
+
+  @visibleForTesting
+  EtfFlowDigest parseEtfFlowDigestResponse(
+    String responseText, {
+    required EtfFlowDigest fallback,
+  }) {
+    final jsonText = _extractJsonObject(responseText);
+    if (jsonText == null) {
+      final normalized = responseText.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (normalized.isEmpty) {
+        throw const FormatException('ETF资金模型未返回文本');
+      }
+      return fallback.copyWith(
+        engine: 'AI增强',
+        summary: _truncate(normalized, 260),
+      );
+    }
+    final decoded = jsonDecode(jsonText);
+    if (decoded is! Map) {
+      throw const FormatException('ETF资金模型 JSON 格式错误');
+    }
+    final json = Map<String, dynamic>.from(decoded);
+    return EtfFlowDigest(
+      engine: 'AI增强',
+      generatedAtIso: DateTime.now().toIso8601String(),
+      headline: nonEmptyOrFallback(
+        json['headline']?.toString(),
+        fallback.headline,
+      ),
+      summary: nonEmptyOrFallback(
+        json['summary']?.toString(),
+        fallback.summary,
+      ),
+      bullets: stringListFromJson(json['bullets']).isEmpty
+          ? fallback.bullets
+          : stringListFromJson(json['bullets']).take(5).toList(),
+      opportunities: stringListFromJson(json['opportunities']).isEmpty
+          ? fallback.opportunities
+          : stringListFromJson(json['opportunities']).take(4).toList(),
+      risks: stringListFromJson(json['risks']).isEmpty
+          ? fallback.risks
+          : stringListFromJson(json['risks']).take(4).toList(),
+      suggestedAction: nonEmptyOrFallback(
+        json['suggestedAction']?.toString(),
+        fallback.suggestedAction,
+      ),
+    );
+  }
+
+  String _buildEtfFlowDigestPrompt(EtfFlowSnapshotSummary summary) {
+    final payload = const JsonEncoder.withIndent(
+      '  ',
+    ).convert(summary.toCompactPromptJson());
+    return '''
+请根据ETF资金矩阵材料输出严格 JSON 对象，不要 Markdown，不要代码块。
+
+JSON 顶层字段固定为：
+{
+  "headline": "一句话结论",
+  "summary": "80-160字盘中解释",
+  "bullets": ["关键证据1", "关键证据2"],
+  "opportunities": ["可观察方向"],
+  "risks": ["需要规避的拥挤或流出信号"],
+  "suggestedAction": "下一步观察顺序"
+}
+
+硬性要求：
+1. 只能引用输入中出现的方向、ETF名称和数值，不要补充外部新闻、估值位置或历史表现。
+2. 不能把“温和放量”写成估值低位；MVP只做实时资金矩阵。
+3. 先讲资金方向，再讲拥挤和流出风险。
+4. 每个数组最多4条，每条少于60个中文字符。
+
+材料 JSON：
+$payload
+''';
+  }
+
+  MainlineAiInterpretation _mainlineRuleInterpretation(
+    MainlineFundSignalSnapshot snapshot,
+  ) {
+    final summary = snapshot.hasFullSignal
+        ? '${snapshot.name} 当前规则结论为${snapshot.conclusion}。这只是基于历史净值的本地规则回放，不代表真实买卖建议。'
+        : '${snapshot.name} 当前只有 ${snapshot.navPointCount} 个净值点，样本还不够完整，先看基础走势和风险状态更稳妥。';
+    return MainlineAiInterpretation(
+      headline: '规则解读：${snapshot.conclusion}',
+      summary: summary,
+      conclusion: snapshot.conclusion,
+      bullets: <String>[
+        '当前信号：${mainlineSignalStatusLabel(snapshot.status)}',
+        '风险状态：${snapshot.riskLabel}',
+        '样本等级：${mainlineDataCapabilityLabel(snapshot.capability)}',
+      ],
+      watchItems: const <String>['先看当前判断，再看策略表现。', '模拟交易只代表历史规则回放。'],
+      risks: snapshot.hasFullSignal
+          ? <String>[snapshot.rationale]
+          : const <String>['样本不足时不要放大单次信号。'],
+      updatedAtIso: DateTime.now().toIso8601String(),
+    );
+  }
+
+  String _buildMainlineInterpretationPrompt(
+    MainlineFundSignalSnapshot snapshot,
+  ) {
+    final payload = const JsonEncoder.withIndent(
+      '  ',
+    ).convert(snapshot.toCompactPromptJson());
+    return '''
+请根据主线基金规则材料输出严格 JSON 对象，不要 Markdown，不要代码块。
+
+JSON 顶层字段固定为：
+{
+  "headline": "一句话结论",
+  "summary": "80-180字小白解释",
+  "conclusion": "最终判断，若与规则冲突则以此为页面主结论",
+  "bullets": ["关键证据1", "关键证据2"],
+  "watchItems": ["下一步先看什么"],
+  "risks": ["容易误读或需要避开的风险"]
+}
+
+硬性要求：
+1. 只能引用输入中出现的净值、信号、回测、模拟交易，不要补外部行情、新闻或估值。
+2. 用小白能懂的话解释“左侧/右侧”和“策略表现”，不要堆术语。
+3. conclusion 要能覆盖规则冲突，页面会以 AI conclusion 为主。
+4. 不输出确定性收益承诺，不写“建议买入/卖出”。
+5. 每个数组最多4条，每条少于60个中文字符。
+
+材料 JSON：
+$payload
+''';
+  }
+
   @visibleForTesting
   CommunityLabelingResult parseCommunityInsightResponse(
     String responseText, {

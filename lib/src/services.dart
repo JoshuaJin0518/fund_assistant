@@ -18,6 +18,8 @@ part 'services/brief_parser.dart';
 part 'services/store.dart';
 part 'services/eastmoney_fund_repository.dart';
 part 'services/fund_community_repository.dart';
+part 'services/etf_flow_repository.dart';
+part 'services/mainline_signal_service.dart';
 part 'services/market_service.dart';
 part 'services/llm_service.dart';
 part 'services/representative_stocks.dart';

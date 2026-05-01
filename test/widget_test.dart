@@ -1,7 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -204,6 +202,159 @@ void main() {
     expect(find.text('焦虑 72'), findsOneWidget);
     expect(find.textContaining('正面热评'), findsWidgets);
   });
+
+  testWidgets(
+    'mainline page shows collapsed trades, explanations, and ai panel',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(900, 1400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final controller = _buildController();
+      controller.apiSettings = const ApiSettings(
+        baseUrl: 'https://example.test/v1',
+        apiKey: 'key',
+        model: 'mainline-model',
+      );
+      controller.mainlineSelectedFundCode = '018957';
+      controller.mainlineSignalSnapshot = MainlineFundSignalSnapshot(
+        code: '018957',
+        name: '中航机遇领航混合发起C',
+        fundType: '混合型',
+        capability: MainlineDataCapability.full,
+        status: MainlineSignalStatus.starting,
+        conclusion: '趋势启动，可继续观察右侧跟随。',
+        rationale: '历史净值与均线已经重新转强，右侧策略比左侧更容易读。',
+        navPointCount: 260,
+        latestNav: 2.43,
+        latestNavDate: '2026-04-25',
+        latestChangePct: 1.86,
+        percentile250: 68.2,
+        momentum20: 8.3,
+        momentum60: 12.5,
+        volatility20: 2.1,
+        drawdown120: 9.6,
+        ma20: 2.25,
+        ma60: 2.11,
+        riskLabel: '中等',
+        signalCards: const <MainlineSignalCard>[
+          MainlineSignalCard(
+            label: '主线基因',
+            title: '启动',
+            caption: '趋势重新转强',
+            tone: 'positive',
+          ),
+          MainlineSignalCard(
+            label: '价格信号',
+            title: '正常',
+            caption: '最新涨跌 +1.86%',
+            tone: 'positive',
+          ),
+          MainlineSignalCard(
+            label: '波动信号',
+            title: '平稳',
+            caption: '20日波动 2.1%',
+            tone: 'calm',
+          ),
+          MainlineSignalCard(
+            label: '动量信号',
+            title: '启动',
+            caption: 'MA20 高于 MA60',
+            tone: 'positive',
+          ),
+          MainlineSignalCard(
+            label: '技术信号',
+            title: '低位/安全',
+            caption: '回撤已收敛',
+            tone: 'positive',
+          ),
+        ],
+        backtests: const <MainlineBacktestSummary>[],
+        trades: const <MainlineTradeRecord>[
+          MainlineTradeRecord(
+            strategyName: '右侧 · 乘胜追击',
+            status: '已完成',
+            startDate: '2026-04-01',
+            endDate: '2026-04-05',
+            holdingDays: 4,
+            returnPct: 2.35,
+            open: false,
+          ),
+          MainlineTradeRecord(
+            strategyName: '右侧 · 乘胜追击',
+            status: '已完成',
+            startDate: '2026-04-06',
+            endDate: '2026-04-10',
+            holdingDays: 4,
+            returnPct: -1.12,
+            open: false,
+          ),
+          MainlineTradeRecord(
+            strategyName: '左侧 · 低估埋伏',
+            status: '已完成',
+            startDate: '2026-04-11',
+            endDate: '2026-04-18',
+            holdingDays: 7,
+            returnPct: 4.63,
+            open: false,
+          ),
+          MainlineTradeRecord(
+            strategyName: '左侧 · 低估埋伏',
+            status: '持仓中',
+            startDate: '2026-04-20',
+            endDate: '至今',
+            holdingDays: 5,
+            returnPct: 0.98,
+            open: true,
+          ),
+        ],
+        chartPoints: const <MainlineChartPoint>[],
+      );
+      controller.mainlineCandidates = <MainlineCandidateFund>[
+        const MainlineCandidateFund(
+          code: '018957',
+          name: '中航机遇领航混合发起C',
+          tag: '主线',
+          signal: '右侧 · 乘胜追击',
+          score: 92,
+          changePct: 2.36,
+          tone: 'positive',
+        ),
+      ];
+
+      await tester.pumpWidget(MyApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      await controller.refreshMainlineAiInterpretation();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('功能'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('信号雷达'), findsOneWidget);
+      expect(find.text('净值与主线因子'), findsOneWidget);
+      expect(find.text('模拟交易明细'), findsOneWidget);
+      expect(find.text('AI 解读'), findsOneWidget);
+      expect(find.textContaining('展开其余'), findsOneWidget);
+      expect(find.text('最新涨跌'), findsOneWidget);
+      expect(find.text('已跟踪基金信号排行'), findsOneWidget);
+      expect(find.text('主线因子'), findsWidgets);
+      expect(find.text('基金净值'), findsWidgets);
+      expect(find.text('AI 解读'), findsWidgets);
+      expect(find.text('2026-04-01 至 2026-04-05 · 4天 · 已完成'), findsOneWidget);
+      expect(find.text('2026-04-11 至 2026-04-18 · 7天 · 已完成'), findsNothing);
+
+      await tester.ensureVisible(
+        find.byKey(const Key('mainline_trade_expand_toggle')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('mainline_trade_expand_toggle')));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('收起其余'), findsOneWidget);
+      expect(find.text('2026-04-01 至 2026-04-05 · 4天 · 已完成'), findsOneWidget);
+      expect(find.text('2026-04-20 至 至今 · 5天 · 持仓中'), findsOneWidget);
+    },
+  );
 
   testWidgets('brief data quality panel is collapsed by default', (
     WidgetTester tester,
@@ -1505,6 +1656,53 @@ var apidata={ content:"<div>截止至：<font class='px12'>2026-03-31</font></di
     );
     expect(controller.fundSnapshots.keys, isNot(contains('018957')));
   });
+
+  test(
+    'mainline state restores selection and refreshes selected fund',
+    () async {
+      final store = _MemoryStore();
+      final fundRepository = _FakeFundRepository();
+      await store.saveTrackedFunds(const <TrackedFund>[
+        TrackedFund(code: '018957', name: '中航机遇领航混合发起C', isPriority: true),
+        TrackedFund(code: '320007', name: '诺安成长混合'),
+      ]);
+      await store.saveFundSnapshots(<String, FundSnapshot>{
+        '018957': _mainlineFundSnapshot(
+          _steadyNav(100),
+        ).copyWith(code: '018957', name: '中航机遇领航混合发起C'),
+        '320007': _mainlineFundSnapshot(
+          _steadyNav(260),
+        ).copyWith(code: '320007', name: '诺安成长混合'),
+      });
+      await store.saveMainlineSelectedFundCode('320007');
+      final controller = AppController(
+        store: store,
+        fundRepository: fundRepository,
+        briefRepository: _FakeBriefRepository(fundRepository),
+        marketService: _FakeMarketService(),
+        llmService: _FakeLlmService(),
+      );
+
+      await controller.hydrate();
+
+      expect(controller.mainlineSelectedFundCode, '320007');
+      expect(controller.mainlineSignalSnapshot?.code, '320007');
+      expect(
+        controller.mainlineCandidates.map((item) => item.code),
+        contains('320007'),
+      );
+
+      await controller.selectMainlineFund('018957');
+
+      expect(await store.loadMainlineSelectedFundCode(), '018957');
+      expect(controller.mainlineSignalSnapshot?.code, '018957');
+
+      await controller.refreshMainlineFund();
+
+      expect(controller.mainlineError, isNull);
+      expect(controller.mainlineSignalSnapshot?.code, '018957');
+    },
+  );
 
   test(
     'fund realtime refresh keeps successful holding quotes without stale fallback',
@@ -4083,6 +4281,284 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
       isTrue,
     );
   });
+
+  test('EastMoneyEtfFlowRepository builds ranked ETF flow snapshot', () {
+    final repository = EastMoneyEtfFlowRepository(
+      client: MockClient((_) async {
+        return http.Response('not used', 500);
+      }),
+    );
+
+    final snapshot = repository.buildSnapshotFromRows(
+      _sampleEtfRows(),
+      updatedAt: DateTime(2026, 5, 1, 14, 30),
+    );
+
+    expect(snapshot.items, hasLength(8));
+    expect(snapshot.items.where((item) => item.name.contains('联接')), isEmpty);
+    expect(
+      snapshot.items.any(
+        (item) =>
+            item.name.contains('科创50') &&
+            item.bucket == EtfFlowBucket.overheated,
+      ),
+      isTrue,
+    );
+    expect(
+      snapshot.items.any(
+        (item) =>
+            item.name.contains('芯片') &&
+            item.theme == '半导体' &&
+            item.bucket == EtfFlowBucket.inflow,
+      ),
+      isTrue,
+    );
+    expect(
+      snapshot.items.any(
+        (item) =>
+            item.name.contains('证券') && item.bucket == EtfFlowBucket.outflow,
+      ),
+      isTrue,
+    );
+    expect(snapshot.themes.first.themeName, isNotEmpty);
+    expect(snapshot.digest.summary, contains('规则按净流/成交占比'));
+  });
+
+  test('MainlineSignalService classifies capability tiers and signals', () {
+    final service = MainlineSignalService();
+
+    expect(
+      service
+          .buildSnapshotFromHistory(_mainlineFundSnapshot(_steadyNav(79)))
+          .capability,
+      MainlineDataCapability.basicOnly,
+    );
+    expect(
+      service
+          .buildSnapshotFromHistory(_mainlineFundSnapshot(_steadyNav(100)))
+          .capability,
+      MainlineDataCapability.shortSignal,
+    );
+    expect(
+      service
+          .buildSnapshotFromHistory(_mainlineFundSnapshot(_steadyNav(150)))
+          .capability,
+      MainlineDataCapability.partialSignal,
+    );
+    final full = service.buildSnapshotFromHistory(
+      _mainlineFundSnapshot(_startingNav()),
+    );
+    expect(full.capability, MainlineDataCapability.full);
+    expect(
+      full.status,
+      isIn(<MainlineSignalStatus>{
+        MainlineSignalStatus.starting,
+        MainlineSignalStatus.holding,
+      }),
+    );
+    expect(full.backtests, hasLength(2));
+  });
+
+  test('MainlineSignalService prioritizes oversold over overheated', () {
+    final service = MainlineSignalService();
+    final snapshot = service.buildSnapshotFromHistory(
+      _mainlineFundSnapshot(_oversoldConflictNav()),
+    );
+
+    expect(snapshot.status, MainlineSignalStatus.oversold);
+    expect(snapshot.rationale, contains('超跌'));
+  });
+
+  test('MainlineSignalService backtest uses next nav point', () {
+    final service = MainlineSignalService();
+    final snapshot = service.buildSnapshotFromHistory(
+      _mainlineFundSnapshot(_startingNav()),
+    );
+
+    final rightSide = snapshot.backtests.firstWhere(
+      (summary) => summary.name == '右侧 · 乘胜追击',
+    );
+    expect(rightSide.records, isNotEmpty);
+    expect(rightSide.records.first.startDate, isNot('2025-09-01'));
+    expect(rightSide.records.first.holdingDays, greaterThanOrEqualTo(0));
+  });
+
+  test('EtfFlowSnapshot cache summary trims bucket details', () {
+    final repository = EastMoneyEtfFlowRepository(
+      client: MockClient((_) async {
+        return http.Response('not used', 500);
+      }),
+    );
+    final snapshot = repository.buildSnapshotFromRows(_sampleEtfRows());
+
+    final summary = snapshot.toCachedSummary(bucketLimit: 1);
+
+    for (final bucket in etfFlowBucketOrder) {
+      expect(summary.bucketItems(bucket).length, lessThanOrEqualTo(1));
+    }
+    final encoded = summary.encode();
+    final restored = EtfFlowSnapshotSummary.decode(encoded);
+    expect(restored.totalCount, snapshot.items.length);
+    expect(restored.digest.headline, summary.digest.headline);
+  });
+
+  test('ETF theme ranking sorts by net flow amount first', () {
+    final repository = EastMoneyEtfFlowRepository(
+      client: MockClient((_) async {
+        return http.Response('not used', 500);
+      }),
+    );
+
+    final snapshot = repository.buildSnapshotFromRows(<Map<String, dynamic>>[
+      ..._sampleEtfRows(),
+      ..._themeRows(
+        themeName: '人工智能ETF',
+        codePrefix: '560',
+        count: 6,
+        netFlowPerItem: 778333333,
+        turnoverPerItem: 3000000000,
+      ),
+      ..._themeRows(
+        themeName: '沪深300ETF',
+        codePrefix: '561',
+        count: 6,
+        netFlowPerItem: 678333333,
+        turnoverPerItem: 8000000000,
+      ),
+    ]);
+
+    final aiIndex = snapshot.themes.indexWhere(
+      (theme) => theme.themeName == '科技/AI',
+    );
+    final broadIndex = snapshot.themes.indexWhere(
+      (theme) => theme.themeName == '宽基',
+    );
+
+    expect(aiIndex, isNonNegative);
+    expect(broadIndex, isNonNegative);
+    expect(aiIndex, lessThan(broadIndex));
+    expect(snapshot.themes[aiIndex].netFlow, greaterThan(4600000000));
+    expect(snapshot.themes[broadIndex].netFlow, greaterThan(4000000000));
+  });
+
+  test(
+    'AppController refreshEtfFlow keeps rule digest when AI is not ready',
+    () async {
+      final repository = _FakeEtfFlowRepository();
+      final store = _MemoryStore();
+      final controller = AppController(
+        store: store,
+        fundRepository: _FakeFundRepository(),
+        briefRepository: _FakeBriefRepository(_FakeFundRepository()),
+        etfFlowRepository: repository,
+        llmService: _FakeLlmService(),
+      );
+
+      await controller.refreshEtfFlow();
+
+      expect(controller.etfFlowSummary, isNotNull);
+      expect(controller.etfFlowSummary!.digest.engine, '规则引擎');
+      expect(
+        controller.etfFlowAiDigestState.status,
+        EtfFlowAiDigestStatus.notConfigured,
+      );
+      expect(await store.loadCachedEtfFlowSnapshotSummary(), isNotNull);
+    },
+  );
+
+  test('AppController refreshEtfFlow applies AI digest when ready', () async {
+    final controller = AppController(
+      store: _MemoryStore(),
+      fundRepository: _FakeFundRepository(),
+      briefRepository: _FakeBriefRepository(_FakeFundRepository()),
+      etfFlowRepository: _FakeEtfFlowRepository(),
+      llmService: _FakeLlmService(),
+      initialSettings: _readySettings(),
+    );
+
+    await controller.refreshEtfFlow();
+
+    expect(controller.etfFlowSummary?.digest.engine, 'AI增强');
+    expect(controller.etfFlowSummary?.digest.headline, contains('AI'));
+    expect(
+      controller.etfFlowAiDigestState.status,
+      EtfFlowAiDigestStatus.success,
+    );
+  });
+
+  test(
+    'AppController refreshEtfFlow failure preserves cached summary',
+    () async {
+      final cached = _fakeEtfFlowSnapshot().toCachedSummary();
+      final controller = AppController(
+        store: _MemoryStore(),
+        fundRepository: _FakeFundRepository(),
+        briefRepository: _FakeBriefRepository(_FakeFundRepository()),
+        etfFlowRepository: _FailingEtfFlowRepository(),
+        initialEtfFlowSummary: cached,
+      );
+
+      await controller.refreshEtfFlow();
+
+      expect(
+        controller.etfFlowSummary?.digest.headline,
+        cached.digest.headline,
+      );
+      expect(controller.etfFlowSummary?.dataQuality, DataQuality.degraded);
+      expect(controller.etfFlowError, contains('ETF资金刷新失败'));
+    },
+  );
+
+  testWidgets('ETF feature page renders matrix search and digest', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(900, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final controller = _buildController()
+      ..etfFlowSummary = _fakeEtfFlowSnapshot().toCachedSummary();
+
+    await tester.pumpWidget(MyApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('功能'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ETF资金先知'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('全市场概览'), findsOneWidget);
+    expect(find.text('方向排行'), findsOneWidget);
+    expect(find.text('五类矩阵'), findsOneWidget);
+    expect(find.text('规则/AI解读'), findsOneWidget);
+    expect(find.text('资金正在进'), findsOneWidget);
+    expect(find.text('科创芯片ETF嘉实'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).last, '证券');
+    await tester.pumpAndSettle();
+
+    expect(find.text('科创芯片ETF嘉实'), findsNothing);
+    await tester.tap(find.text('流出').last);
+    await tester.pumpAndSettle();
+    expect(find.text('证券ETF'), findsOneWidget);
+  });
+
+  testWidgets('mainline feature page renders rule-based fund state', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(900, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final controller = _buildController();
+
+    await tester.pumpWidget(MyApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('功能'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('主线基金'), findsOneWidget);
+    expect(find.text('已跟踪基金信号排行'), findsOneWidget);
+    expect(find.textContaining('数据不足'), findsWidgets);
+    expect(find.textContaining('前端原型数据'), findsNothing);
+  });
 }
 
 AppController _buildController() {
@@ -4129,12 +4605,15 @@ class _MemoryStore implements AppStore {
       <InvestmentSector, Map<String, FundSnapshot>>{};
   final Map<InvestmentSector, Map<String, FundPosition>> _positions =
       <InvestmentSector, Map<String, FundPosition>>{};
+  final Map<InvestmentSector, String?> _mainlineSelectedCodes =
+      <InvestmentSector, String?>{};
   final Map<InvestmentSector, CpoBrief?> _briefs =
       <InvestmentSector, CpoBrief?>{};
   final Map<InvestmentSector, List<BriefChatMessage>> _chatMessages =
       <InvestmentSector, List<BriefChatMessage>>{};
   final Map<InvestmentSector, List<BriefChatSession>> _chatSessions =
       <InvestmentSector, List<BriefChatSession>>{};
+  EtfFlowSnapshotSummary? _etfFlowSummary;
 
   @override
   Future<InvestmentSector> loadActiveSector() async => _activeSector;
@@ -4171,9 +4650,18 @@ class _MemoryStore implements AppStore {
   }) async => _positions[sector] ?? <String, FundPosition>{};
 
   @override
+  Future<String?> loadMainlineSelectedFundCode({
+    InvestmentSector sector = InvestmentSector.cpo,
+  }) async => _mainlineSelectedCodes[sector];
+
+  @override
   Future<List<TrackedFund>> loadTrackedFunds({
     InvestmentSector sector = InvestmentSector.cpo,
   }) async => _funds[sector] ?? const <TrackedFund>[];
+
+  @override
+  Future<EtfFlowSnapshotSummary?> loadCachedEtfFlowSnapshotSummary() async =>
+      _etfFlowSummary;
 
   @override
   Future<void> saveActiveSector(InvestmentSector sector) async {
@@ -4231,11 +4719,26 @@ class _MemoryStore implements AppStore {
   }
 
   @override
+  Future<void> saveMainlineSelectedFundCode(
+    String? code, {
+    InvestmentSector sector = InvestmentSector.cpo,
+  }) async {
+    _mainlineSelectedCodes[sector] = code;
+  }
+
+  @override
   Future<void> saveTrackedFunds(
     List<TrackedFund> funds, {
     InvestmentSector sector = InvestmentSector.cpo,
   }) async {
     _funds[sector] = funds;
+  }
+
+  @override
+  Future<void> saveCachedEtfFlowSnapshotSummary(
+    EtfFlowSnapshotSummary? summary,
+  ) async {
+    _etfFlowSummary = summary;
   }
 }
 
@@ -4284,6 +4787,12 @@ class _BlockingStore extends _MemoryStore {
   }) async {
     await _release.future;
     return super.loadTrackedFunds(sector: sector);
+  }
+
+  @override
+  Future<EtfFlowSnapshotSummary?> loadCachedEtfFlowSnapshotSummary() async {
+    await _release.future;
+    return super.loadCachedEtfFlowSnapshotSummary();
   }
 }
 
@@ -4861,10 +5370,43 @@ class _FakeLlmService extends OpenAiCompatibleLlmService {
 
   int streamCallCount = 0;
   int followUpCallCount = 0;
+  int mainlineInterpretationCallCount = 0;
 
   @override
   Future<String> testConnection(ApiSettings settings) async {
     return '测试连接通过';
+  }
+
+  @override
+  Future<EtfFlowDigest> generateEtfFlowDigest({
+    required EtfFlowSnapshotSummary summary,
+    required ApiSettings settings,
+  }) async {
+    return summary.digest.copyWith(
+      engine: 'AI增强',
+      generatedAtIso: '2026-05-01T14:35:00',
+      headline: 'AI增强：ETF资金流入半导体方向',
+      summary: 'AI增强解读保留规则矩阵，并强调先看流入与温和放量。',
+    );
+  }
+
+  @override
+  Future<MainlineAiInterpretation> generateMainlineFundInterpretation({
+    required MainlineFundSignalSnapshot snapshot,
+    required ApiSettings settings,
+  }) async {
+    mainlineInterpretationCallCount += 1;
+    return MainlineAiInterpretation(
+      headline: 'AI解读：${snapshot.conclusion}',
+      summary: 'AI 解读会优先覆盖规则结论，并把主线基金的走势翻成小白能看的话。',
+      conclusion: 'AI结论：${snapshot.conclusion}',
+      bullets: <String>[
+        '当前信号：${mainlineSignalStatusLabel(snapshot.status)}',
+        '样本等级：${mainlineDataCapabilityLabel(snapshot.capability)}',
+      ],
+      watchItems: const <String>['先看总结，再看交易明细。'],
+      risks: const <String>['模拟交易只是历史回放。'],
+    );
   }
 
   @override
@@ -5141,6 +5683,18 @@ class _BlockingConclusionLlmService extends OpenAiCompatibleLlmService {
   }
 }
 
+class _FakeEtfFlowRepository implements EtfFlowRepository {
+  @override
+  Future<EtfFlowSnapshot> fetchSnapshot() async => _fakeEtfFlowSnapshot();
+}
+
+class _FailingEtfFlowRepository implements EtfFlowRepository {
+  @override
+  Future<EtfFlowSnapshot> fetchSnapshot() async {
+    throw Exception('ETF source down');
+  }
+}
+
 class _QueuedFundRepository implements FundRepository {
   _QueuedFundRepository();
 
@@ -5267,6 +5821,211 @@ BriefChatMessage _chatMessage(String id, String role, String content) {
   );
 }
 
+ApiSettings _readySettings() {
+  return ApiSettings.fromProfiles(
+    profiles: const <ApiProfile>[
+      ApiProfile(
+        id: ApiSettings.defaultProfileId,
+        name: '测试模型',
+        baseUrl: 'https://api.example.test/v1',
+        apiKey: 'sk-test',
+        model: 'test-model',
+      ),
+    ],
+    activeProfileId: ApiSettings.defaultProfileId,
+  );
+}
+
+List<Map<String, dynamic>> _sampleEtfRows() {
+  return <Map<String, dynamic>>[
+    <String, dynamic>{
+      'f12': '588000',
+      'f13': 1,
+      'f14': '科创50ETF华夏',
+      'f3': 5.02,
+      'f6': 8401295638.0,
+      'f20': 74196237348,
+      'f21': 74196237348,
+      'f62': 2662898176.0,
+    },
+    <String, dynamic>{
+      'f12': '588200',
+      'f13': 1,
+      'f14': '科创芯片ETF嘉实',
+      'f3': 1.52,
+      'f6': 4733439354.0,
+      'f20': 44497755488,
+      'f21': 44497755488,
+      'f62': 727357424.0,
+    },
+    <String, dynamic>{
+      'f12': '512880',
+      'f13': 1,
+      'f14': '证券ETF',
+      'f3': -1.25,
+      'f6': 2600000000.0,
+      'f20': 18000000000,
+      'f21': 18000000000,
+      'f62': -620000000.0,
+    },
+    <String, dynamic>{
+      'f12': '159915',
+      'f13': 0,
+      'f14': '创业板ETF',
+      'f3': 0.45,
+      'f6': 3000000000.0,
+      'f20': 20000000000,
+      'f21': 20000000000,
+      'f62': 180000000.0,
+    },
+    <String, dynamic>{
+      'f12': '512170',
+      'f13': 1,
+      'f14': '医疗ETF',
+      'f3': -0.2,
+      'f6': 1200000000.0,
+      'f20': 9000000000,
+      'f21': 9000000000,
+      'f62': 120000000.0,
+    },
+    <String, dynamic>{
+      'f12': '518880',
+      'f13': 1,
+      'f14': '黄金ETF',
+      'f3': 0.1,
+      'f6': 900000000.0,
+      'f20': 7000000000,
+      'f21': 7000000000,
+      'f62': 30000000.0,
+    },
+    <String, dynamic>{
+      'f12': '513100',
+      'f13': 1,
+      'f14': '纳指ETF',
+      'f3': 0.25,
+      'f6': 800000000.0,
+      'f20': 6000000000,
+      'f21': 6000000000,
+      'f62': -10000000.0,
+    },
+    <String, dynamic>{
+      'f12': '511990',
+      'f13': 1,
+      'f14': '华宝添益ETF',
+      'f3': 0.0,
+      'f6': 13564957696.0,
+      'f20': 71881369579,
+      'f21': 71881369579,
+      'f62': 741399600.0,
+    },
+    <String, dynamic>{
+      'f12': '000000',
+      'f13': 1,
+      'f14': '沪深300ETF联接',
+      'f3': 0.3,
+      'f6': 200000000.0,
+      'f20': 1000000000,
+      'f21': 1000000000,
+      'f62': 10000000.0,
+    },
+  ];
+}
+
+List<Map<String, dynamic>> _themeRows({
+  required String themeName,
+  required String codePrefix,
+  required int count,
+  required double netFlowPerItem,
+  required double turnoverPerItem,
+}) {
+  return List<Map<String, dynamic>>.generate(count, (index) {
+    return <String, dynamic>{
+      'f12': '$codePrefix${index.toString().padLeft(3, '0')}',
+      'f13': 1,
+      'f14': '$themeName$index',
+      'f3': 0.5 + index * 0.1,
+      'f6': turnoverPerItem,
+      'f20': 10000000000,
+      'f21': 10000000000,
+      'f62': netFlowPerItem,
+    };
+  });
+}
+
+EtfFlowSnapshot _fakeEtfFlowSnapshot() {
+  return EastMoneyEtfFlowRepository(
+    client: MockClient((_) async => http.Response('not used', 500)),
+  ).buildSnapshotFromRows(
+    _sampleEtfRows(),
+    updatedAt: DateTime(2026, 5, 1, 14, 30),
+  );
+}
+
+FundSnapshot _mainlineFundSnapshot(List<FundNavPoint> history) {
+  return FundSnapshot(
+    code: '159326',
+    name: '测试主线基金',
+    type: '指数型',
+    company: '测试基金',
+    latestNav: history.isEmpty ? null : history.last.unitNav,
+    latestNavDate: history.isEmpty ? null : history.last.date,
+    navHistory: history,
+  );
+}
+
+List<FundNavPoint> _steadyNav(int count) {
+  return List<FundNavPoint>.generate(count, (index) {
+    final date = DateTime(2025, 1, 1).add(Duration(days: index));
+    return FundNavPoint(
+      date: _isoDate(date),
+      unitNav: 1 + index * 0.001,
+      changePct: index == 0 ? 0 : 0.1,
+    );
+  });
+}
+
+List<FundNavPoint> _startingNav() {
+  return List<FundNavPoint>.generate(260, (index) {
+    final date = DateTime(2025, 1, 1).add(Duration(days: index));
+    final base = index < 160
+        ? 2.0 - index * 0.0012
+        : index < 200
+        ? 1.80 - (index - 160) * 0.016
+        : index < 230
+        ? 1.16
+        : 1.16 + (index - 230) * 0.0037;
+    return FundNavPoint(
+      date: _isoDate(date),
+      unitNav: base,
+      changePct: index == 0 ? 0 : 0.2,
+    );
+  });
+}
+
+List<FundNavPoint> _oversoldConflictNav() {
+  return List<FundNavPoint>.generate(260, (index) {
+    final date = DateTime(2025, 1, 1).add(Duration(days: index));
+    var nav = 1 + index * 0.003;
+    if (index >= 245) {
+      nav = 2.0 - (index - 244) * 0.05;
+    }
+    if (index >= 256) {
+      nav = 1.45 - (index - 255) * 0.04;
+    }
+    return FundNavPoint(
+      date: _isoDate(date),
+      unitNav: nav,
+      changePct: index == 0 ? 0 : -1,
+    );
+  });
+}
+
+String _isoDate(DateTime date) {
+  final month = date.month.toString().padLeft(2, '0');
+  final day = date.day.toString().padLeft(2, '0');
+  return '${date.year}-$month-$day';
+}
+
 SectorSnapshot _sampleSectorSnapshot() {
   return const SectorSnapshot(
     code: 'BK1128',
@@ -5284,4 +6043,3 @@ SectorSnapshot _sampleSectorSnapshot() {
     amplitudePct: 4.43,
   );
 }
-

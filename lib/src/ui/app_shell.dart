@@ -350,6 +350,7 @@ class _HomeShellState extends State<HomeShell> {
             active: _index == 3,
             builder: (context) => FeaturesPage(
               controller: widget.controller,
+              onNavigate: _goTo,
               onPlatformViewActive: _handleFeaturePlatformViewActive,
             ),
           ),
