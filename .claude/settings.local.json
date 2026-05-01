@@ -22,7 +22,10 @@
       "Bash(bash *)",
       "Bash(python *)",
       "Bash(git init *)",
-      "Bash(git add *)"
+      "Bash(git add *)",
+      "Bash(git commit -m ' *)",
+      "Bash(rm docs/theme-gene-v2.md)",
+      "Bash(rmdir docs *)"
     ]
   }
 }
