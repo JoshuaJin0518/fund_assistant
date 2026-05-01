@@ -1,0 +1,3799 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+enum BriefSentiment { bullish, neutral, cautious }
+
+enum InvestmentSector { cpo, semiconductor, nasdaq, commercialSpace }
+
+enum PromptStyle { steadyAction, aggressiveTrading }
+
+enum AppThemePreset { skyBlue, mono, dark }
+
+String appThemePresetId(AppThemePreset preset) {
+  switch (preset) {
+    case AppThemePreset.skyBlue:
+      return 'sky_blue';
+    case AppThemePreset.mono:
+      return 'mono';
+    case AppThemePreset.dark:
+      return 'dark';
+  }
+}
+
+AppThemePreset appThemePresetFromId(String? value) {
+  switch (value) {
+    case 'mono':
+      return AppThemePreset.mono;
+    case 'dark':
+      return AppThemePreset.dark;
+    case 'sky_blue':
+    default:
+      return AppThemePreset.skyBlue;
+  }
+}
+
+String appThemePresetLabel(AppThemePreset preset) {
+  switch (preset) {
+    case AppThemePreset.skyBlue:
+      return '淡蓝';
+    case AppThemePreset.mono:
+      return '黑白灰';
+    case AppThemePreset.dark:
+      return '深色';
+  }
+}
+
+String promptStyleId(PromptStyle style) {
+  switch (style) {
+    case PromptStyle.steadyAction:
+      return 'steady_action';
+    case PromptStyle.aggressiveTrading:
+      return 'aggressive_trading';
+  }
+}
+
+PromptStyle promptStyleFromId(String? value) {
+  switch (value) {
+    case 'aggressive_trading':
+      return PromptStyle.aggressiveTrading;
+    case 'steady_action':
+    default:
+      return PromptStyle.steadyAction;
+  }
+}
+
+String promptStyleLabel(PromptStyle style) {
+  switch (style) {
+    case PromptStyle.steadyAction:
+      return '稳健行动派';
+    case PromptStyle.aggressiveTrading:
+      return '短线激进派';
+  }
+}
+
+String promptStyleDescription(PromptStyle style) {
+  switch (style) {
+    case PromptStyle.steadyAction:
+      return '先给行动倾向，但更重证据链、触发条件和风险边界。';
+    case PromptStyle.aggressiveTrading:
+      return '更重盘中强弱、龙头切换和快速防守，动作倾向更直接。';
+  }
+}
+
+String investmentSectorId(InvestmentSector sector) {
+  switch (sector) {
+    case InvestmentSector.cpo:
+      return 'cpo';
+    case InvestmentSector.semiconductor:
+      return 'semiconductor';
+    case InvestmentSector.nasdaq:
+      return 'nasdaq';
+    case InvestmentSector.commercialSpace:
+      return 'commercial_space';
+  }
+}
+
+InvestmentSector investmentSectorFromId(String? value) {
+  switch (value) {
+    case 'semiconductor':
+      return InvestmentSector.semiconductor;
+    case 'nasdaq':
+      return InvestmentSector.nasdaq;
+    case 'commercial_space':
+      return InvestmentSector.commercialSpace;
+    case 'cpo':
+    default:
+      return InvestmentSector.cpo;
+  }
+}
+
+String briefSentimentLabel(BriefSentiment sentiment) {
+  switch (sentiment) {
+    case BriefSentiment.bullish:
+      return '偏多';
+    case BriefSentiment.neutral:
+      return '中性';
+    case BriefSentiment.cautious:
+      return '偏谨慎';
+  }
+}
+
+BriefSentiment briefSentimentFromLabel(String? value) {
+  switch (value) {
+    case '偏多':
+      return BriefSentiment.bullish;
+    case '偏谨慎':
+      return BriefSentiment.cautious;
+    default:
+      return BriefSentiment.neutral;
+  }
+}
+
+String formatCnDate(DateTime date) {
+  return '${date.month}月${date.day}日';
+}
+
+String formatCnDateTime(DateTime date) {
+  final hour = date.hour.toString().padLeft(2, '0');
+  final minute = date.minute.toString().padLeft(2, '0');
+  return '${formatCnDate(date)} $hour:$minute';
+}
+
+double? tryParseNum(dynamic value) {
+  if (value == null) {
+    return null;
+  }
+  if (value is num) {
+    return value.toDouble();
+  }
+  final normalized = value.toString().replaceAll(',', '').trim();
+  if (normalized.isEmpty || normalized == '--') {
+    return null;
+  }
+  return double.tryParse(normalized);
+}
+
+String nonEmptyOrFallback(String? value, [String fallback = '暂无']) {
+  final trimmed = value?.trim() ?? '';
+  return trimmed.isEmpty ? fallback : trimmed;
+}
+
+List<String> stringListFromJson(dynamic value) {
+  return (value as List<dynamic>? ?? <dynamic>[])
+      .map((entry) => entry.toString().trim())
+      .where((entry) => entry.isNotEmpty)
+      .toList();
+}
+
+int intFromJson(dynamic value, [int fallback = 0]) {
+  final parsed = tryParseNum(value);
+  if (parsed == null) {
+    return fallback;
+  }
+  return parsed.round();
+}
+
+int scoreFromJson(dynamic value) {
+  final score = intFromJson(value);
+  if (score < 0) {
+    return 0;
+  }
+  if (score > 100) {
+    return 100;
+  }
+  return score;
+}
+
+enum DataQuality { complete, partial, degraded, unavailable }
+
+String dataQualityId(DataQuality quality) {
+  switch (quality) {
+    case DataQuality.complete:
+      return 'complete';
+    case DataQuality.partial:
+      return 'partial';
+    case DataQuality.degraded:
+      return 'degraded';
+    case DataQuality.unavailable:
+      return 'unavailable';
+  }
+}
+
+DataQuality dataQualityFromId(String? value) {
+  switch (value) {
+    case 'complete':
+      return DataQuality.complete;
+    case 'degraded':
+      return DataQuality.degraded;
+    case 'unavailable':
+      return DataQuality.unavailable;
+    case 'partial':
+    default:
+      return DataQuality.partial;
+  }
+}
+
+String dataQualityLabel(DataQuality quality) {
+  switch (quality) {
+    case DataQuality.complete:
+      return '数据完整';
+    case DataQuality.partial:
+      return '部分缺口';
+    case DataQuality.degraded:
+      return '降级可用';
+    case DataQuality.unavailable:
+      return '数据不可用';
+  }
+}
+
+int _dataQualityRank(DataQuality quality) {
+  switch (quality) {
+    case DataQuality.complete:
+      return 0;
+    case DataQuality.partial:
+      return 1;
+    case DataQuality.degraded:
+      return 2;
+    case DataQuality.unavailable:
+      return 3;
+  }
+}
+
+DataQuality worstDataQuality(Iterable<DataQuality> qualities) {
+  var worst = DataQuality.complete;
+  for (final quality in qualities) {
+    if (_dataQualityRank(quality) > _dataQualityRank(worst)) {
+      worst = quality;
+    }
+  }
+  return worst;
+}
+
+DataQuality dataQualityFromSourceStatuses(Iterable<SourceStatus> statuses) {
+  final effectiveStatuses = statuses.toList();
+  if (effectiveStatuses.isEmpty) {
+    return DataQuality.partial;
+  }
+  return worstDataQuality(effectiveStatuses.map((status) => status.quality));
+}
+
+const Set<String> briefCoreSourceIds = <String>{
+  'sector',
+  'funds',
+  'quotes',
+  'news',
+};
+
+const Set<String> briefEnhancementSourceIds = <String>{'community', 'model'};
+
+bool isCoreBriefSourceStatus(SourceStatus status) {
+  return briefCoreSourceIds.contains(status.id);
+}
+
+bool isEnhancementBriefSourceStatus(SourceStatus status) {
+  return briefEnhancementSourceIds.contains(status.id);
+}
+
+bool hasCompleteCoreSourceStatuses(Iterable<SourceStatus> statuses) {
+  final coreStatuses = statuses.where(isCoreBriefSourceStatus).toList();
+  return coreStatuses.isNotEmpty &&
+      coreStatuses.every((status) => status.quality == DataQuality.complete);
+}
+
+bool hasEnhancementSourceGap(Iterable<SourceStatus> statuses) {
+  return statuses.any(
+    (status) =>
+        isEnhancementBriefSourceStatus(status) &&
+        status.quality != DataQuality.complete,
+  );
+}
+
+DataQuality briefDataQualityFromSourceStatuses(
+  Iterable<SourceStatus> statuses,
+) {
+  final effectiveStatuses = statuses.toList();
+  if (effectiveStatuses.isEmpty) {
+    return DataQuality.partial;
+  }
+  final coreStatuses = effectiveStatuses
+      .where(isCoreBriefSourceStatus)
+      .toList();
+  if (coreStatuses.isEmpty) {
+    return dataQualityFromSourceStatuses(effectiveStatuses);
+  }
+  final coreQuality = dataQualityFromSourceStatuses(coreStatuses);
+  if (coreQuality == DataQuality.complete &&
+      hasEnhancementSourceGap(effectiveStatuses)) {
+    return DataQuality.partial;
+  }
+  return coreQuality;
+}
+
+class DataWarning {
+  const DataWarning({
+    required this.source,
+    required this.message,
+    this.quality = DataQuality.partial,
+  });
+
+  final String source;
+  final String message;
+  final DataQuality quality;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'source': source,
+      'message': message,
+      'quality': dataQualityId(quality),
+    };
+  }
+
+  factory DataWarning.fromJson(Map<String, dynamic> json) {
+    return DataWarning(
+      source: nonEmptyOrFallback(json['source']?.toString(), '数据源'),
+      message: nonEmptyOrFallback(json['message']?.toString(), '数据源存在缺口。'),
+      quality: dataQualityFromId(json['quality']?.toString()),
+    );
+  }
+
+  factory DataWarning.fromMessage(String message) {
+    final normalized = message.trim();
+    final source = _warningSourceFromMessage(normalized);
+    final quality = normalized.contains('失败') || normalized.contains('不可用')
+        ? DataQuality.degraded
+        : DataQuality.partial;
+    return DataWarning(
+      source: source,
+      message: normalized.isEmpty ? '数据源存在缺口。' : normalized,
+      quality: quality,
+    );
+  }
+}
+
+String _warningSourceFromMessage(String message) {
+  if (message.contains('基金吧') || message.contains('社区')) {
+    return '社区情绪';
+  }
+  if (message.contains('行情') || message.contains('代表股')) {
+    return '行情';
+  }
+  if (message.contains('新闻') || message.contains('公告')) {
+    return '新闻公告';
+  }
+  if (message.contains('基金')) {
+    return '基金';
+  }
+  if (message.contains('板块') || message.contains('指数')) {
+    return '板块';
+  }
+  if (message.contains('AI') ||
+      message.contains('模型') ||
+      message.contains('搜索')) {
+    return '模型';
+  }
+  return '数据源';
+}
+
+class SourceStatus {
+  const SourceStatus({
+    required this.id,
+    required this.label,
+    this.quality = DataQuality.complete,
+    this.message = '正常',
+    this.updatedAtIso = '',
+    this.details = const <String>[],
+  });
+
+  final String id;
+  final String label;
+  final DataQuality quality;
+  final String message;
+  final String updatedAtIso;
+  final List<String> details;
+
+  bool get isHealthy => quality == DataQuality.complete;
+
+  DateTime? get updatedAt =>
+      updatedAtIso.trim().isEmpty ? null : DateTime.tryParse(updatedAtIso);
+
+  SourceStatus copyWith({
+    String? id,
+    String? label,
+    DataQuality? quality,
+    String? message,
+    String? updatedAtIso,
+    List<String>? details,
+  }) {
+    return SourceStatus(
+      id: id ?? this.id,
+      label: label ?? this.label,
+      quality: quality ?? this.quality,
+      message: message ?? this.message,
+      updatedAtIso: updatedAtIso ?? this.updatedAtIso,
+      details: details ?? this.details,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'label': label,
+      'quality': dataQualityId(quality),
+      'message': message,
+      'updatedAtIso': updatedAtIso,
+      'details': details,
+    };
+  }
+
+  factory SourceStatus.fromJson(Map<String, dynamic> json) {
+    return SourceStatus(
+      id: json['id']?.toString() ?? '',
+      label: nonEmptyOrFallback(json['label']?.toString(), '数据源'),
+      quality: dataQualityFromId(json['quality']?.toString()),
+      message: nonEmptyOrFallback(json['message']?.toString(), '正常'),
+      updatedAtIso: json['updatedAtIso']?.toString() ?? '',
+      details: stringListFromJson(json['details']),
+    );
+  }
+}
+
+enum MarketThemeHeatState { normal, filtered, noData }
+
+String marketThemeHeatStateId(MarketThemeHeatState state) {
+  switch (state) {
+    case MarketThemeHeatState.normal:
+      return 'normal';
+    case MarketThemeHeatState.filtered:
+      return 'filtered';
+    case MarketThemeHeatState.noData:
+      return 'noData';
+  }
+}
+
+MarketThemeHeatState marketThemeHeatStateFromId(String? value) {
+  switch (value) {
+    case 'normal':
+      return MarketThemeHeatState.normal;
+    case 'filtered':
+      return MarketThemeHeatState.filtered;
+    case 'noData':
+      return MarketThemeHeatState.noData;
+    default:
+      return MarketThemeHeatState.normal;
+  }
+}
+
+class MarketThemeHeat {
+  const MarketThemeHeat({
+    required this.theme,
+    required this.boardCode,
+    required this.boardName,
+    this.changePct,
+    this.turnoverYi,
+    this.netFlowYi,
+    this.upCount,
+    this.downCount,
+    this.leaderName,
+    this.leaderChangePct,
+    this.rawHeatScore = 0,
+    this.boostHeatScore = 0,
+    this.state = MarketThemeHeatState.normal,
+  });
+
+  final String theme;
+  final String boardCode;
+  final String boardName;
+  final double? changePct;
+  final double? turnoverYi;
+  final double? netFlowYi;
+  final int? upCount;
+  final int? downCount;
+  final String? leaderName;
+  final double? leaderChangePct;
+  final double rawHeatScore;
+  final double boostHeatScore;
+  final MarketThemeHeatState state;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'theme': theme,
+        'boardCode': boardCode,
+        'boardName': boardName,
+        'changePct': _compactNumber(changePct),
+        'turnoverYi': _compactNumber(turnoverYi),
+        'netFlowYi': _compactNumber(netFlowYi),
+        'upCount': upCount,
+        'downCount': downCount,
+        'leaderName': leaderName,
+        'leaderChangePct': _compactNumber(leaderChangePct),
+        'rawHeatScore': _compactNumber(rawHeatScore),
+        'boostHeatScore': _compactNumber(boostHeatScore),
+        'state': marketThemeHeatStateId(state),
+      };
+
+  factory MarketThemeHeat.fromJson(Map<String, dynamic> json) =>
+      MarketThemeHeat(
+        theme: json['theme']?.toString() ?? '',
+        boardCode: json['boardCode']?.toString() ?? '',
+        boardName: json['boardName']?.toString() ?? '',
+        changePct: tryParseNum(json['changePct']),
+        turnoverYi: tryParseNum(json['turnoverYi']),
+        netFlowYi: tryParseNum(json['netFlowYi']),
+        upCount: intFromJson(json['upCount']),
+        downCount: intFromJson(json['downCount']),
+        leaderName: json['leaderName']?.toString(),
+        leaderChangePct: tryParseNum(json['leaderChangePct']),
+        rawHeatScore: tryParseNum(json['rawHeatScore']) ?? 0,
+        boostHeatScore: tryParseNum(json['boostHeatScore']) ?? 0,
+        state: marketThemeHeatStateFromId(json['state']?.toString()),
+      );
+}
+
+class Result<T, W> {
+  const Result(this.value, {this.warnings = const []});
+
+  final T value;
+  final List<W> warnings;
+
+  bool get hasWarnings => warnings.isNotEmpty;
+}
+
+
+class FundAiAssistState {
+  const FundAiAssistState({
+    this.markdown = '',
+    this.error,
+    this.isStreaming = false,
+    this.version = 0,
+    this.requestedAtIso,
+  });
+
+  final String markdown;
+  final String? error;
+  final bool isStreaming;
+  final int version;
+  final String? requestedAtIso;
+
+  FundAiAssistState copyWith({
+    String? markdown,
+    bool clearMarkdown = false,
+    String? error,
+    bool clearError = false,
+    bool? isStreaming,
+    int? version,
+    String? requestedAtIso,
+  }) {
+    return FundAiAssistState(
+      markdown: clearMarkdown ? '' : markdown ?? this.markdown,
+      error: clearError ? null : error ?? this.error,
+      isStreaming: isStreaming ?? this.isStreaming,
+      version: version ?? this.version,
+      requestedAtIso: requestedAtIso ?? this.requestedAtIso,
+    );
+  }
+}
+
+class ApiProfile {
+  const ApiProfile({
+    required this.id,
+    this.name = '',
+    this.baseUrl = '',
+    this.apiKey = '',
+    this.model = '',
+    this.enableWebSearch = false,
+  });
+
+  final String id;
+  final String name;
+  final String baseUrl;
+  final String apiKey;
+  final String model;
+  final bool enableWebSearch;
+
+  bool get isReady =>
+      baseUrl.trim().isNotEmpty &&
+      apiKey.trim().isNotEmpty &&
+      model.trim().isNotEmpty;
+
+  String get displayName {
+    final trimmedName = name.trim();
+    if (trimmedName.isNotEmpty) {
+      return trimmedName;
+    }
+    final trimmedModel = model.trim();
+    if (trimmedModel.isNotEmpty) {
+      return trimmedModel;
+    }
+    final trimmedBaseUrl = baseUrl.trim();
+    if (trimmedBaseUrl.isNotEmpty) {
+      return trimmedBaseUrl;
+    }
+    return '未命名 API';
+  }
+
+  ApiProfile copyWith({
+    String? id,
+    String? name,
+    String? baseUrl,
+    String? apiKey,
+    String? model,
+    bool? enableWebSearch,
+  }) {
+    return ApiProfile(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      baseUrl: baseUrl ?? this.baseUrl,
+      apiKey: apiKey ?? this.apiKey,
+      model: model ?? this.model,
+      enableWebSearch: enableWebSearch ?? this.enableWebSearch,
+    );
+  }
+
+  Map<String, dynamic> toJson({bool includeApiKey = true}) {
+    return <String, dynamic>{
+      'id': id,
+      'name': name,
+      'baseUrl': baseUrl,
+      if (includeApiKey) 'apiKey': apiKey,
+      'model': model,
+      'enableWebSearch': enableWebSearch,
+    };
+  }
+
+  factory ApiProfile.fromJson(Map<String, dynamic> json) {
+    return ApiProfile(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      baseUrl: json['baseUrl']?.toString() ?? '',
+      apiKey: json['apiKey']?.toString() ?? '',
+      model: json['model']?.toString() ?? '',
+      enableWebSearch: json['enableWebSearch'] == true,
+    );
+  }
+}
+
+class LlmProviderProfile {
+  const LlmProviderProfile({
+    required this.name,
+    required this.baseUrl,
+    required this.model,
+    this.supportsResponses = false,
+    this.supportsWebSearch = false,
+    this.supportsReasoningSummary = false,
+    this.supportsStreaming = true,
+  });
+
+  final String name;
+  final String baseUrl;
+  final String model;
+  final bool supportsResponses;
+  final bool supportsWebSearch;
+  final bool supportsReasoningSummary;
+  final bool supportsStreaming;
+
+  String get capabilityLabel {
+    final capabilities = <String>[
+      if (supportsStreaming) 'SSE',
+      if (supportsResponses) 'Responses',
+      if (supportsWebSearch) '网页搜索',
+      if (supportsReasoningSummary) '推理摘要',
+    ];
+    return capabilities.isEmpty
+        ? '普通 Chat Completions'
+        : capabilities.join(' / ');
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'name': name,
+      'baseUrl': baseUrl,
+      'model': model,
+      'supportsResponses': supportsResponses,
+      'supportsWebSearch': supportsWebSearch,
+      'supportsReasoningSummary': supportsReasoningSummary,
+      'supportsStreaming': supportsStreaming,
+    };
+  }
+
+  factory LlmProviderProfile.fromJson(Map<String, dynamic> json) {
+    return LlmProviderProfile(
+      name: nonEmptyOrFallback(json['name']?.toString(), '未命名模型服务'),
+      baseUrl: json['baseUrl']?.toString() ?? '',
+      model: json['model']?.toString() ?? '',
+      supportsResponses: json['supportsResponses'] == true,
+      supportsWebSearch: json['supportsWebSearch'] == true,
+      supportsReasoningSummary: json['supportsReasoningSummary'] == true,
+      supportsStreaming: json['supportsStreaming'] != false,
+    );
+  }
+
+  factory LlmProviderProfile.fromSettings(ApiSettings settings) {
+    final baseUrl = settings.baseUrl.trim();
+    final model = settings.model.trim();
+    final looksLikeOpenAi =
+        baseUrl.contains('api.openai.com') || baseUrl.endsWith('/responses');
+    return LlmProviderProfile(
+      name: settings.activeProfile.displayName,
+      baseUrl: baseUrl,
+      model: model,
+      supportsResponses: settings.enableWebSearch || looksLikeOpenAi,
+      supportsWebSearch: settings.enableWebSearch,
+      supportsReasoningSummary: settings.enableWebSearch,
+    );
+  }
+}
+
+class ApiSettings {
+  const ApiSettings({
+    this.baseUrl = '',
+    this.apiKey = '',
+    this.model = '',
+    this.enableWebSearch = false,
+    this.promptStyle = PromptStyle.steadyAction,
+    this.activeProfileId = defaultProfileId,
+    this.profiles = const <ApiProfile>[],
+  });
+
+  static const String defaultProfileId = 'default';
+
+  final String baseUrl;
+  final String apiKey;
+  final String model;
+  final bool enableWebSearch;
+  final PromptStyle promptStyle;
+  final String activeProfileId;
+  final List<ApiProfile> profiles;
+
+  bool get isReady =>
+      baseUrl.trim().isNotEmpty &&
+      apiKey.trim().isNotEmpty &&
+      model.trim().isNotEmpty;
+
+  ApiProfile get activeProfile {
+    final normalizedProfiles = effectiveProfiles;
+    return normalizedProfiles.firstWhere(
+      (profile) => profile.id == activeProfileId,
+      orElse: () => normalizedProfiles.first,
+    );
+  }
+
+  List<ApiProfile> get effectiveProfiles {
+    if (profiles.isNotEmpty) {
+      return profiles;
+    }
+    return <ApiProfile>[
+      ApiProfile(
+        id: activeProfileId.trim().isEmpty
+            ? defaultProfileId
+            : activeProfileId.trim(),
+        name: '默认 API',
+        baseUrl: baseUrl,
+        apiKey: apiKey,
+        model: model,
+        enableWebSearch: enableWebSearch,
+      ),
+    ];
+  }
+
+  ApiSettings copyWith({
+    String? baseUrl,
+    String? apiKey,
+    String? model,
+    bool? enableWebSearch,
+    PromptStyle? promptStyle,
+    String? activeProfileId,
+    List<ApiProfile>? profiles,
+  }) {
+    final nextActiveProfileId = activeProfileId ?? this.activeProfileId;
+    final nextBaseUrl = baseUrl ?? this.baseUrl;
+    final nextApiKey = apiKey ?? this.apiKey;
+    final nextModel = model ?? this.model;
+    final nextEnableWebSearch = enableWebSearch ?? this.enableWebSearch;
+    final nextPromptStyle = promptStyle ?? this.promptStyle;
+    var nextProfiles = profiles ?? this.profiles;
+    if (nextProfiles.isNotEmpty &&
+        (baseUrl != null ||
+            apiKey != null ||
+            model != null ||
+            enableWebSearch != null)) {
+      nextProfiles = nextProfiles
+          .map(
+            (profile) => profile.id == nextActiveProfileId
+                ? profile.copyWith(
+                    baseUrl: nextBaseUrl,
+                    apiKey: nextApiKey,
+                    model: nextModel,
+                    enableWebSearch: nextEnableWebSearch,
+                  )
+                : profile,
+          )
+          .toList();
+    }
+    return ApiSettings(
+      baseUrl: nextBaseUrl,
+      apiKey: nextApiKey,
+      model: nextModel,
+      enableWebSearch: nextEnableWebSearch,
+      promptStyle: nextPromptStyle,
+      activeProfileId: nextActiveProfileId,
+      profiles: nextProfiles,
+    );
+  }
+
+  Map<String, dynamic> toJson({bool includeApiKeys = true}) {
+    return <String, dynamic>{
+      'baseUrl': baseUrl,
+      if (includeApiKeys) 'apiKey': apiKey,
+      'model': model,
+      'enableWebSearch': enableWebSearch,
+      'promptStyle': promptStyleId(promptStyle),
+      'activeProfileId': activeProfileId,
+      'profiles': profiles
+          .map((profile) => profile.toJson(includeApiKey: includeApiKeys))
+          .toList(),
+    };
+  }
+
+  factory ApiSettings.fromJson(Map<String, dynamic> json) {
+    final profiles = (json['profiles'] as List<dynamic>? ?? const <dynamic>[])
+        .whereType<Map>()
+        .map((entry) => ApiProfile.fromJson(Map<String, dynamic>.from(entry)))
+        .where((profile) => profile.id.trim().isNotEmpty)
+        .toList();
+    return ApiSettings(
+      baseUrl: json['baseUrl']?.toString() ?? '',
+      apiKey: json['apiKey']?.toString() ?? '',
+      model: json['model']?.toString() ?? '',
+      enableWebSearch: json['enableWebSearch'] == true,
+      promptStyle: promptStyleFromId(json['promptStyle']?.toString()),
+      activeProfileId: json['activeProfileId']?.toString() ?? defaultProfileId,
+      profiles: profiles,
+    );
+  }
+
+  factory ApiSettings.fromProfiles({
+    required List<ApiProfile> profiles,
+    required String activeProfileId,
+    PromptStyle promptStyle = PromptStyle.steadyAction,
+  }) {
+    final normalizedProfiles = profiles.isEmpty
+        ? const <ApiProfile>[ApiProfile(id: defaultProfileId, name: '默认 API')]
+        : profiles;
+    final normalizedActiveId =
+        normalizedProfiles.any((profile) => profile.id == activeProfileId)
+        ? activeProfileId
+        : normalizedProfiles.first.id;
+    final activeProfile = normalizedProfiles.firstWhere(
+      (profile) => profile.id == normalizedActiveId,
+    );
+    return ApiSettings(
+      baseUrl: activeProfile.baseUrl,
+      apiKey: activeProfile.apiKey,
+      model: activeProfile.model,
+      enableWebSearch: activeProfile.enableWebSearch,
+      promptStyle: promptStyle,
+      activeProfileId: normalizedActiveId,
+      profiles: normalizedProfiles,
+    );
+  }
+}
+
+class TrackedFund {
+  const TrackedFund({
+    required this.code,
+    required this.name,
+    this.isPriority = false,
+  });
+
+  final String code;
+  final String name;
+  final bool isPriority;
+
+  TrackedFund copyWith({String? code, String? name, bool? isPriority}) {
+    return TrackedFund(
+      code: code ?? this.code,
+      name: name ?? this.name,
+      isPriority: isPriority ?? this.isPriority,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'code': code,
+      'name': name,
+      'isPriority': isPriority,
+    };
+  }
+
+  factory TrackedFund.fromJson(Map<String, dynamic> json) {
+    return TrackedFund(
+      code: json['code']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      isPriority: json['isPriority'] == true,
+    );
+  }
+}
+
+enum FundPositionInputMode { amount, shares }
+
+String fundPositionInputModeLabel(FundPositionInputMode mode) {
+  switch (mode) {
+    case FundPositionInputMode.amount:
+      return '按金额';
+    case FundPositionInputMode.shares:
+      return '按份额';
+  }
+}
+
+FundPositionInputMode fundPositionInputModeFromRaw(String? value) {
+  switch (value) {
+    case 'shares':
+      return FundPositionInputMode.shares;
+    default:
+      return FundPositionInputMode.amount;
+  }
+}
+
+class FundPosition {
+  const FundPosition({
+    this.inputMode = FundPositionInputMode.amount,
+    this.shares,
+    this.costBasis,
+    this.updatedAtIso,
+  });
+
+  final FundPositionInputMode inputMode;
+  final double? shares;
+  final double? costBasis;
+  final String? updatedAtIso;
+
+  bool get isConfigured => (shares ?? 0) > 0;
+
+  DateTime? get updatedAt =>
+      updatedAtIso == null ? null : DateTime.tryParse(updatedAtIso!);
+
+  double? marketValue(double? nav) {
+    if (nav == null || shares == null) {
+      return null;
+    }
+    return shares! * nav;
+  }
+
+  double? totalProfit(double? nav) {
+    final value = marketValue(nav);
+    if (value == null || costBasis == null) {
+      return null;
+    }
+    return value - costBasis!;
+  }
+
+  FundPosition copyWith({
+    FundPositionInputMode? inputMode,
+    double? shares,
+    double? costBasis,
+    String? updatedAtIso,
+  }) {
+    return FundPosition(
+      inputMode: inputMode ?? this.inputMode,
+      shares: shares ?? this.shares,
+      costBasis: costBasis ?? this.costBasis,
+      updatedAtIso: updatedAtIso ?? this.updatedAtIso,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'inputMode': inputMode.name,
+      'shares': shares,
+      'costBasis': costBasis,
+      'updatedAtIso': updatedAtIso,
+    };
+  }
+
+  factory FundPosition.fromJson(Map<String, dynamic> json) {
+    return FundPosition(
+      inputMode: fundPositionInputModeFromRaw(json['inputMode']?.toString()),
+      shares: tryParseNum(json['shares']),
+      costBasis: tryParseNum(json['costBasis']),
+      updatedAtIso: json['updatedAtIso']?.toString(),
+    );
+  }
+}
+
+class FundSearchItem {
+  const FundSearchItem({
+    required this.code,
+    required this.name,
+    required this.type,
+    required this.company,
+    this.manager = '',
+    this.latestNav,
+    this.latestNavDate,
+  });
+
+  final String code;
+  final String name;
+  final String type;
+  final String company;
+  final String manager;
+  final double? latestNav;
+  final String? latestNavDate;
+}
+
+class FundHolding {
+  const FundHolding({
+    required this.stockCode,
+    required this.stockName,
+    this.quoteSecId = '',
+    this.weightPct,
+    this.sharesWan,
+    this.marketValueWan,
+  });
+
+  final String stockCode;
+  final String stockName;
+  final String quoteSecId;
+  final double? weightPct;
+  final double? sharesWan;
+  final double? marketValueWan;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'stockCode': stockCode,
+      'stockName': stockName,
+      'quoteSecId': quoteSecId,
+      'weightPct': weightPct,
+      'sharesWan': sharesWan,
+      'marketValueWan': marketValueWan,
+    };
+  }
+
+  Map<String, dynamic> toCompactPromptJson() {
+    return <String, dynamic>{
+      'stockCode': stockCode,
+      'stockName': stockName,
+      if (quoteSecId.trim().isNotEmpty) 'quoteSecId': quoteSecId,
+      'weightPct': _compactNumber(weightPct),
+    };
+  }
+
+  factory FundHolding.fromJson(Map<String, dynamic> json) {
+    return FundHolding(
+      stockCode: json['stockCode']?.toString() ?? '',
+      stockName: json['stockName']?.toString() ?? '',
+      quoteSecId: json['quoteSecId']?.toString() ?? '',
+      weightPct: tryParseNum(json['weightPct']),
+      sharesWan: tryParseNum(json['sharesWan']),
+      marketValueWan: tryParseNum(json['marketValueWan']),
+    );
+  }
+}
+
+class FundNavPoint {
+  const FundNavPoint({
+    required this.date,
+    required this.unitNav,
+    this.changePct,
+  });
+
+  final String date;
+  final double unitNav;
+  final double? changePct;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'date': date,
+      'unitNav': unitNav,
+      'changePct': changePct,
+    };
+  }
+
+  factory FundNavPoint.fromJson(Map<String, dynamic> json) {
+    return FundNavPoint(
+      date: json['date']?.toString() ?? '',
+      unitNav: tryParseNum(json['unitNav']) ?? 0,
+      changePct: tryParseNum(json['changePct']),
+    );
+  }
+}
+
+class FundSnapshot {
+  const FundSnapshot({
+    required this.code,
+    required this.name,
+    required this.type,
+    required this.company,
+    this.manager = '',
+    this.latestNav,
+    this.latestNavDate,
+    this.estimatedNav,
+    this.estimatedChangePct,
+    this.estimateTime,
+    this.oneMonthReturn,
+    this.reportDate,
+    this.holdings = const <FundHolding>[],
+    this.navHistory = const <FundNavPoint>[],
+    this.dailyReturn,
+  });
+
+  final String code;
+  final String name;
+  final String type;
+  final String company;
+  final String manager;
+  final double? latestNav;
+  final String? latestNavDate;
+  final double? estimatedNav;
+  final double? estimatedChangePct;
+  final String? estimateTime;
+  final double? oneMonthReturn;
+  final String? reportDate;
+  final List<FundHolding> holdings;
+  final List<FundNavPoint> navHistory;
+  final double? dailyReturn;
+
+  FundSnapshot copyWith({
+    String? code,
+    String? name,
+    String? type,
+    String? company,
+    String? manager,
+    double? latestNav,
+    String? latestNavDate,
+    double? estimatedNav,
+    double? estimatedChangePct,
+    String? estimateTime,
+    double? oneMonthReturn,
+    String? reportDate,
+    List<FundHolding>? holdings,
+    List<FundNavPoint>? navHistory,
+    double? dailyReturn,
+  }) {
+    return FundSnapshot(
+      code: code ?? this.code,
+      name: name ?? this.name,
+      type: type ?? this.type,
+      company: company ?? this.company,
+      manager: manager ?? this.manager,
+      latestNav: latestNav ?? this.latestNav,
+      latestNavDate: latestNavDate ?? this.latestNavDate,
+      estimatedNav: estimatedNav ?? this.estimatedNav,
+      estimatedChangePct: estimatedChangePct ?? this.estimatedChangePct,
+      estimateTime: estimateTime ?? this.estimateTime,
+      oneMonthReturn: oneMonthReturn ?? this.oneMonthReturn,
+      reportDate: reportDate ?? this.reportDate,
+      holdings: holdings ?? this.holdings,
+      navHistory: navHistory ?? this.navHistory,
+      dailyReturn: dailyReturn ?? this.dailyReturn,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'code': code,
+      'name': name,
+      'type': type,
+      'company': company,
+      'manager': manager,
+      'latestNav': latestNav,
+      'latestNavDate': latestNavDate,
+      'estimatedNav': estimatedNav,
+      'estimatedChangePct': estimatedChangePct,
+      'estimateTime': estimateTime,
+      'oneMonthReturn': oneMonthReturn,
+      'reportDate': reportDate,
+      'holdings': holdings.map((holding) => holding.toJson()).toList(),
+      'navHistory': navHistory.map((item) => item.toJson()).toList(),
+      'dailyReturn': dailyReturn,
+    };
+  }
+
+  Map<String, dynamic> toCompactPromptJson() {
+    return <String, dynamic>{
+      'code': code,
+      'name': name,
+      'type': type,
+      'company': company,
+      if (manager.trim().isNotEmpty) 'manager': manager,
+      'latestNav': _compactNumber(latestNav),
+      'latestNavDate': latestNavDate,
+      'estimatedNav': _compactNumber(estimatedNav),
+      'estimatedChangePct': _compactNumber(estimatedChangePct),
+      'estimateTime': estimateTime,
+      'oneMonthReturn': _compactNumber(oneMonthReturn),
+      'reportDate': reportDate,
+      'holdings': holdings
+          .take(10)
+          .map((holding) => holding.toCompactPromptJson())
+          .toList(),
+      if (navHistory.isNotEmpty)
+        'navSummary': _compactFundNavSummary(navHistory),
+    };
+  }
+
+  factory FundSnapshot.fromJson(Map<String, dynamic> json) {
+    return FundSnapshot(
+      code: json['code']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      type: json['type']?.toString() ?? '',
+      company: json['company']?.toString() ?? '',
+      manager: json['manager']?.toString() ?? '',
+      latestNav: tryParseNum(json['latestNav']),
+      latestNavDate: json['latestNavDate']?.toString(),
+      estimatedNav: tryParseNum(json['estimatedNav']),
+      estimatedChangePct: tryParseNum(json['estimatedChangePct']),
+      estimateTime: json['estimateTime']?.toString(),
+      oneMonthReturn: tryParseNum(json['oneMonthReturn']),
+      reportDate: json['reportDate']?.toString(),
+      holdings: (json['holdings'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) => FundHolding.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(),
+      navHistory: (json['navHistory'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) => FundNavPoint.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(),
+      dailyReturn: tryParseNum(json['dailyReturn']),
+    );
+  }
+}
+
+
+Map<String, dynamic> _compactFundNavSummary(List<FundNavPoint> history) {
+  final ordered = history
+      .where((point) => point.date.trim().isNotEmpty)
+      .toList();
+  final effective = ordered.isEmpty ? history : ordered;
+  final first = effective.first;
+  final latest = effective.last;
+  final recent = effective.length <= 5
+      ? effective
+      : effective.sublist(effective.length - 5);
+  double? returnPct;
+  if (first.unitNav > 0) {
+    returnPct = (latest.unitNav / first.unitNav - 1) * 100;
+  }
+  return <String, dynamic>{
+    'count': history.length,
+    'first': first.toJson(),
+    'latest': latest.toJson(),
+    'rangeReturnPct': _compactNumber(returnPct),
+    'recent': recent.map((point) => point.toJson()).toList(),
+  };
+}
+
+double? _compactNumber(double? value, [int fractionDigits = 4]) {
+  if (value == null || !value.isFinite) {
+    return null;
+  }
+  return double.parse(value.toStringAsFixed(fractionDigits));
+}
+
+String _compactPromptText(String value, [int maxLength = 180]) {
+  final normalized = value.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return '${normalized.substring(0, maxLength)}...';
+}
+
+class StockTarget {
+  const StockTarget({
+    required this.code,
+    required this.marketSymbol,
+    required this.name,
+    this.secId = '',
+  });
+
+  final String code;
+  final String marketSymbol;
+  final String name;
+  final String secId;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'code': code,
+      'marketSymbol': marketSymbol,
+      'name': name,
+      'secId': secId,
+    };
+  }
+}
+
+const List<StockTarget> cpoCandidateTargets = <StockTarget>[
+  StockTarget(code: '300308', marketSymbol: 'sz300308', name: '中际旭创'),
+  StockTarget(code: '300502', marketSymbol: 'sz300502', name: '新易盛'),
+  StockTarget(code: '300394', marketSymbol: 'sz300394', name: '天孚通信'),
+  StockTarget(code: '002281', marketSymbol: 'sz002281', name: '光迅科技'),
+  StockTarget(code: '603083', marketSymbol: 'sh603083', name: '剑桥科技'),
+  StockTarget(code: '688498', marketSymbol: 'sh688498', name: '源杰科技'),
+  StockTarget(code: '688313', marketSymbol: 'sh688313', name: '仕佳光子'),
+  StockTarget(code: '300548', marketSymbol: 'sz300548', name: '博创科技'),
+  StockTarget(code: '300570', marketSymbol: 'sz300570', name: '太辰光'),
+  StockTarget(code: '300620', marketSymbol: 'sz300620', name: '光库科技'),
+  StockTarget(code: '301205', marketSymbol: 'sz301205', name: '联特科技'),
+  StockTarget(code: '688205', marketSymbol: 'sh688205', name: '德科立'),
+  StockTarget(code: '000988', marketSymbol: 'sz000988', name: '华工科技'),
+  StockTarget(code: '688195', marketSymbol: 'sh688195', name: '腾景科技'),
+  StockTarget(code: '300757', marketSymbol: 'sz300757', name: '罗博特科'),
+  StockTarget(code: '600584', marketSymbol: 'sh600584', name: '长电科技'),
+];
+
+const List<StockTarget> coreStockTargets = <StockTarget>[
+  StockTarget(code: '300308', marketSymbol: 'sz300308', name: '中际旭创'),
+  StockTarget(code: '300502', marketSymbol: 'sz300502', name: '新易盛'),
+  StockTarget(code: '002281', marketSymbol: 'sz002281', name: '光迅科技'),
+  StockTarget(code: '603083', marketSymbol: 'sh603083', name: '剑桥科技'),
+  StockTarget(code: '688498', marketSymbol: 'sh688498', name: '源杰科技'),
+  StockTarget(code: '600584', marketSymbol: 'sh600584', name: '长电科技'),
+  StockTarget(code: '688313', marketSymbol: 'sh688313', name: '仕佳光子'),
+];
+
+const List<StockTarget> semiconductorCandidateTargets = <StockTarget>[
+  StockTarget(code: '688981', marketSymbol: 'sh688981', name: '中芯国际'),
+  StockTarget(code: '002371', marketSymbol: 'sz002371', name: '北方华创'),
+  StockTarget(code: '688012', marketSymbol: 'sh688012', name: '中微公司'),
+  StockTarget(code: '688041', marketSymbol: 'sh688041', name: '海光信息'),
+  StockTarget(code: '688256', marketSymbol: 'sh688256', name: '寒武纪'),
+  StockTarget(code: '688120', marketSymbol: 'sh688120', name: '华海清科'),
+  StockTarget(code: '603501', marketSymbol: 'sh603501', name: '韦尔股份'),
+  StockTarget(code: '603986', marketSymbol: 'sh603986', name: '兆易创新'),
+  StockTarget(code: '600584', marketSymbol: 'sh600584', name: '长电科技'),
+  StockTarget(code: '002156', marketSymbol: 'sz002156', name: '通富微电'),
+  StockTarget(code: '688008', marketSymbol: 'sh688008', name: '澜起科技'),
+  StockTarget(code: '688126', marketSymbol: 'sh688126', name: '沪硅产业'),
+];
+
+const List<StockTarget> semiconductorCoreStockTargets = <StockTarget>[
+  StockTarget(code: '688981', marketSymbol: 'sh688981', name: '中芯国际'),
+  StockTarget(code: '002371', marketSymbol: 'sz002371', name: '北方华创'),
+  StockTarget(code: '688012', marketSymbol: 'sh688012', name: '中微公司'),
+  StockTarget(code: '688041', marketSymbol: 'sh688041', name: '海光信息'),
+  StockTarget(code: '688256', marketSymbol: 'sh688256', name: '寒武纪'),
+  StockTarget(code: '600584', marketSymbol: 'sh600584', name: '长电科技'),
+];
+
+const List<StockTarget> commercialSpaceCandidateTargets = <StockTarget>[
+  StockTarget(code: '600118', marketSymbol: 'sh600118', name: '中国卫星'),
+  StockTarget(code: '601698', marketSymbol: 'sh601698', name: '中国卫通'),
+  StockTarget(code: '600879', marketSymbol: 'sh600879', name: '航天电子'),
+  StockTarget(code: '000901', marketSymbol: 'sz000901', name: '航天科技'),
+  StockTarget(code: '688568', marketSymbol: 'sh688568', name: '中科星图'),
+  StockTarget(code: '300762', marketSymbol: 'sz300762', name: '上海瀚讯'),
+  StockTarget(code: '300053', marketSymbol: 'sz300053', name: '航宇微'),
+  StockTarget(code: '300045', marketSymbol: 'sz300045', name: '华力创通'),
+  StockTarget(code: '002151', marketSymbol: 'sz002151', name: '北斗星通'),
+];
+
+const List<StockTarget> commercialSpaceCoreStockTargets = <StockTarget>[
+  StockTarget(code: '600118', marketSymbol: 'sh600118', name: '中国卫星'),
+  StockTarget(code: '601698', marketSymbol: 'sh601698', name: '中国卫通'),
+  StockTarget(code: '600879', marketSymbol: 'sh600879', name: '航天电子'),
+  StockTarget(code: '000901', marketSymbol: 'sz000901', name: '航天科技'),
+  StockTarget(code: '688568', marketSymbol: 'sh688568', name: '中科星图'),
+];
+
+const List<StockTarget> nasdaqCandidateTargets = <StockTarget>[
+  StockTarget(
+    code: 'NVDA',
+    marketSymbol: 'usNVDA',
+    name: '英伟达',
+    secId: '105.NVDA',
+  ),
+  StockTarget(
+    code: 'AAPL',
+    marketSymbol: 'usAAPL',
+    name: '苹果',
+    secId: '105.AAPL',
+  ),
+  StockTarget(
+    code: 'MSFT',
+    marketSymbol: 'usMSFT',
+    name: '微软',
+    secId: '105.MSFT',
+  ),
+  StockTarget(
+    code: 'AMZN',
+    marketSymbol: 'usAMZN',
+    name: '亚马逊',
+    secId: '105.AMZN',
+  ),
+  StockTarget(
+    code: 'TSLA',
+    marketSymbol: 'usTSLA',
+    name: '特斯拉',
+    secId: '105.TSLA',
+  ),
+  StockTarget(
+    code: 'META',
+    marketSymbol: 'usMETA',
+    name: 'Meta',
+    secId: '105.META',
+  ),
+  StockTarget(
+    code: 'WMT',
+    marketSymbol: 'usWMT',
+    name: '沃尔玛',
+    secId: '105.WMT',
+  ),
+  StockTarget(
+    code: 'GOOGL',
+    marketSymbol: 'usGOOGL',
+    name: '谷歌A',
+    secId: '105.GOOGL',
+  ),
+  StockTarget(
+    code: 'GOOG',
+    marketSymbol: 'usGOOG',
+    name: '谷歌C',
+    secId: '105.GOOG',
+  ),
+  StockTarget(
+    code: 'AVGO',
+    marketSymbol: 'usAVGO',
+    name: '博通',
+    secId: '105.AVGO',
+  ),
+  StockTarget(
+    code: 'NDX100',
+    marketSymbol: 'usNDX',
+    name: '纳斯达克100',
+    secId: '100.NDX100',
+  ),
+];
+
+const List<StockTarget> nasdaqCoreStockTargets = <StockTarget>[
+  StockTarget(
+    code: 'NDX100',
+    marketSymbol: 'usNDX',
+    name: '纳斯达克100',
+    secId: '100.NDX100',
+  ),
+  StockTarget(
+    code: 'NVDA',
+    marketSymbol: 'usNVDA',
+    name: '英伟达',
+    secId: '105.NVDA',
+  ),
+  StockTarget(
+    code: 'AAPL',
+    marketSymbol: 'usAAPL',
+    name: '苹果',
+    secId: '105.AAPL',
+  ),
+  StockTarget(
+    code: 'MSFT',
+    marketSymbol: 'usMSFT',
+    name: '微软',
+    secId: '105.MSFT',
+  ),
+  StockTarget(
+    code: 'AMZN',
+    marketSymbol: 'usAMZN',
+    name: '亚马逊',
+    secId: '105.AMZN',
+  ),
+  StockTarget(
+    code: 'META',
+    marketSymbol: 'usMETA',
+    name: 'Meta',
+    secId: '105.META',
+  ),
+  StockTarget(
+    code: 'GOOGL',
+    marketSymbol: 'usGOOGL',
+    name: '谷歌A',
+    secId: '105.GOOGL',
+  ),
+  StockTarget(
+    code: 'AVGO',
+    marketSymbol: 'usAVGO',
+    name: '博通',
+    secId: '105.AVGO',
+  ),
+];
+
+class SectorConfig {
+  const SectorConfig({
+    required this.sector,
+    required this.name,
+    required this.briefTitle,
+    required this.subtitle,
+    required this.updateBriefLabel,
+    required this.updatingBriefLabel,
+    required this.marketSectionLabel,
+    required this.stockPageTitle,
+    required this.focusStocksLabel,
+    required this.defaultFunds,
+    required this.candidateTargets,
+    required this.coreTargets,
+    required this.ecosystem,
+    required this.themes,
+    required this.highRelevanceKeywords,
+    required this.mediumRelevanceKeywords,
+    this.boardCode = '',
+    this.indexTarget,
+    this.usesUsTradingHours = false,
+  });
+
+  final InvestmentSector sector;
+  final String name;
+  final String briefTitle;
+  final String subtitle;
+  final String updateBriefLabel;
+  final String updatingBriefLabel;
+  final String marketSectionLabel;
+  final String stockPageTitle;
+  final String focusStocksLabel;
+  final List<TrackedFund> defaultFunds;
+  final List<StockTarget> candidateTargets;
+  final List<StockTarget> coreTargets;
+  final List<String> ecosystem;
+  final List<String> themes;
+  final List<String> highRelevanceKeywords;
+  final List<String> mediumRelevanceKeywords;
+  final String boardCode;
+  final StockTarget? indexTarget;
+  final bool usesUsTradingHours;
+
+  String get id => investmentSectorId(sector);
+  bool get hasBoard => boardCode.trim().isNotEmpty;
+
+  Map<String, dynamic> toPromptJson() {
+    return <String, dynamic>{
+      'id': id,
+      'name': name,
+      'boardCode': boardCode,
+      'indexTarget': indexTarget?.toJson(),
+      'themes': themes,
+      'ecosystem': ecosystem,
+    };
+  }
+}
+
+const SectorConfig kCpoSectorConfig = SectorConfig(
+  sector: InvestmentSector.cpo,
+  name: 'CPO',
+  briefTitle: 'CPO 简报',
+  subtitle: '聚焦 CPO 产业链、基金重仓与结构化判断',
+  updateBriefLabel: '更新 CPO 简报',
+  updatingBriefLabel: '正在更新 CPO',
+  marketSectionLabel: '板块资金',
+  stockPageTitle: '个股动态',
+  focusStocksLabel: '重点跟踪标的',
+  boardCode: 'BK1128',
+  defaultFunds: <TrackedFund>[
+    TrackedFund(code: '018957', name: '018957', isPriority: true),
+  ],
+  candidateTargets: cpoCandidateTargets,
+  coreTargets: coreStockTargets,
+  ecosystem: <String>['英伟达', '谷歌', '微软', '亚马逊', 'Meta', '腾讯', '阿里', '字节'],
+  themes: <String>[
+    '1.6T/3.2T 光模块',
+    '硅光引擎',
+    'CPO 交换机',
+    'NPO/LPO',
+    '光芯片',
+    '先进封装',
+    '测试环节',
+  ],
+  highRelevanceKeywords: <String>['光模块', '硅光', '光芯片', '光器件', '光通信', 'CPO'],
+  mediumRelevanceKeywords: <String>['光子', '通信', '光电', '交换机'],
+);
+
+const SectorConfig kSemiconductorSectorConfig = SectorConfig(
+  sector: InvestmentSector.semiconductor,
+  name: '半导体',
+  briefTitle: '半导体简报',
+  subtitle: '设备/材料/设计/制造/封测',
+  updateBriefLabel: '更新半导体简报',
+  updatingBriefLabel: '正在更新半导体',
+  marketSectionLabel: '半导体板块',
+  stockPageTitle: '半导体动态',
+  focusStocksLabel: '半导体重仓标的',
+  boardCode: 'BK1036',
+  defaultFunds: <TrackedFund>[],
+  candidateTargets: semiconductorCandidateTargets,
+  coreTargets: semiconductorCoreStockTargets,
+  ecosystem: <String>['晶圆厂', '设备厂', '材料厂', 'EDA/IP', '先进封装', 'AI芯片', '国产替代'],
+  themes: <String>[
+    '半导体设备',
+    '半导体材料',
+    '数字芯片设计',
+    '模拟芯片设计',
+    '晶圆制造',
+    '封装测试',
+    '存储芯片',
+  ],
+  highRelevanceKeywords: <String>[
+    '半导体',
+    '芯片',
+    '集成电路',
+    '晶圆',
+    '封测',
+    '光刻',
+    '刻蚀',
+    '薄膜',
+    'EDA',
+    '存储',
+  ],
+  mediumRelevanceKeywords: <String>['电子', '材料', '设备', '封装', '国产替代', 'AI芯片'],
+);
+
+const SectorConfig kCommercialSpaceSectorConfig = SectorConfig(
+  sector: InvestmentSector.commercialSpace,
+  name: '商业航天',
+  briefTitle: '商业航天简报',
+  subtitle: '卫星互联网/商业火箭/遥感导航/地面终端',
+  updateBriefLabel: '更新商业航天简报',
+  updatingBriefLabel: '正在更新商业航天',
+  marketSectionLabel: '商业航天板块',
+  stockPageTitle: '商业航天动态',
+  focusStocksLabel: '商业航天重仓标的',
+  boardCode: 'BK0963',
+  defaultFunds: <TrackedFund>[],
+  candidateTargets: commercialSpaceCandidateTargets,
+  coreTargets: commercialSpaceCoreStockTargets,
+  ecosystem: <String>['低轨星座', '卫星互联网', '商业火箭', '遥感导航', '测控载荷', '地面终端', '军工电子'],
+  themes: <String>[
+    '低轨卫星组网',
+    '卫星互联网',
+    '商业火箭发射',
+    '遥感与北斗导航',
+    '测控与通信载荷',
+    '地面终端',
+    '航天材料与高可靠连接器',
+  ],
+  highRelevanceKeywords: <String>[
+    '商业航天',
+    '卫星互联网',
+    '低轨',
+    '卫星',
+    '火箭',
+    '发射',
+    '星座',
+    '北斗',
+    '航天',
+    '遥感',
+    '测控',
+    '通信载荷',
+    '相控阵',
+  ],
+  mediumRelevanceKeywords: <String>[
+    '军工',
+    '空天',
+    '导航',
+    '雷达',
+    '通信',
+    '电子',
+    '复合材料',
+    '连接器',
+    '高可靠',
+  ],
+);
+
+const SectorConfig kNasdaqSectorConfig = SectorConfig(
+  sector: InvestmentSector.nasdaq,
+  name: '纳斯达克',
+  briefTitle: '纳斯达克简报',
+  subtitle: '纳指100/QDII估值/美股权重',
+  updateBriefLabel: '更新纳斯达克简报',
+  updatingBriefLabel: '正在更新纳斯达克',
+  marketSectionLabel: '纳指快照',
+  stockPageTitle: '美股动态',
+  focusStocksLabel: '纳指与重仓美股',
+  defaultFunds: <TrackedFund>[
+    TrackedFund(code: '018044', name: '天弘纳斯达克100指数发起(QDII)C', isPriority: true),
+  ],
+  candidateTargets: nasdaqCandidateTargets,
+  coreTargets: nasdaqCoreStockTargets,
+  indexTarget: StockTarget(
+    code: 'NDX100',
+    marketSymbol: 'usNDX',
+    name: '纳斯达克100',
+    secId: '100.NDX100',
+  ),
+  usesUsTradingHours: true,
+  ecosystem: <String>['纳斯达克100', '美元指数', '美债利率', 'AI资本开支', '大型科技股', 'QDII额度'],
+  themes: <String>['AI芯片', '云计算', '消费电子', '广告平台', '电动车', '美债利率', '美元汇率'],
+  highRelevanceKeywords: <String>[
+    '英伟达',
+    '苹果',
+    '微软',
+    '亚马逊',
+    '特斯拉',
+    'Meta',
+    '谷歌',
+    '博通',
+    '纳斯达克',
+  ],
+  mediumRelevanceKeywords: <String>[
+    '科技',
+    'AI',
+    '云',
+    '芯片',
+    '美股',
+    'QDII',
+    '美元',
+    '利率',
+  ],
+);
+
+const List<SectorConfig> kSectorConfigs = <SectorConfig>[
+  kCpoSectorConfig,
+  kSemiconductorSectorConfig,
+  kCommercialSpaceSectorConfig,
+  kNasdaqSectorConfig,
+];
+
+SectorConfig sectorConfigFor(InvestmentSector sector) {
+  return kSectorConfigs.firstWhere((config) => config.sector == sector);
+}
+
+SectorConfig sectorConfigFromId(String? value) {
+  return sectorConfigFor(investmentSectorFromId(value));
+}
+
+final Map<String, String> _stockNameByCode = <String, String>{
+  for (final config in kSectorConfigs)
+    for (final target in <StockTarget>[
+      ...config.candidateTargets,
+      ...config.coreTargets,
+      if (config.indexTarget != null) config.indexTarget!,
+    ])
+      target.code: target.name,
+};
+
+String stockDisplayNameForCode(String code, {String? fallbackName}) {
+  final normalizedCode = code.trim();
+  final normalizedFallback = fallbackName?.trim() ?? '';
+  if (normalizedCode.isEmpty) {
+    return normalizedFallback;
+  }
+  if (normalizedFallback.isNotEmpty && normalizedFallback != normalizedCode) {
+    return normalizedFallback;
+  }
+  return _stockNameByCode[normalizedCode] ??
+      (normalizedFallback.isNotEmpty ? normalizedFallback : normalizedCode);
+}
+
+class RepresentativeStock {
+  const RepresentativeStock({
+    required this.code,
+    required this.name,
+    required this.marketSymbol,
+    this.secId = '',
+    required this.aggregateWeightPct,
+    required this.weightedScore,
+    required this.fundCount,
+    required this.priorityFundCount,
+    required this.reason,
+    this.sourceFunds = const <String>[],
+    this.holdingScore = 0,
+    this.marketScore = 0,
+    this.newsScore = 0,
+    this.totalScore = 0,
+    this.isHoldingFocus = false,
+    this.isSectorLeader = false,
+    this.relatedNewsTitles = const <String>[],
+  });
+
+  final String code;
+  final String name;
+  final String marketSymbol;
+  final String secId;
+  final double aggregateWeightPct;
+  final double weightedScore;
+  final int fundCount;
+  final int priorityFundCount;
+  final String reason;
+  final List<String> sourceFunds;
+  final double holdingScore;
+  final double marketScore;
+  final double newsScore;
+  final double totalScore;
+  final bool isHoldingFocus;
+  final bool isSectorLeader;
+  final List<String> relatedNewsTitles;
+
+  bool get isOverlappedCore => isHoldingFocus && isSectorLeader;
+
+  StockTarget toStockTarget() {
+    return StockTarget(
+      code: code,
+      marketSymbol: marketSymbol,
+      name: name,
+      secId: secId,
+    );
+  }
+
+  RepresentativeStock copyWith({
+    String? code,
+    String? name,
+    String? marketSymbol,
+    String? secId,
+    double? aggregateWeightPct,
+    double? weightedScore,
+    int? fundCount,
+    int? priorityFundCount,
+    String? reason,
+    List<String>? sourceFunds,
+    double? holdingScore,
+    double? marketScore,
+    double? newsScore,
+    double? totalScore,
+    bool? isHoldingFocus,
+    bool? isSectorLeader,
+    List<String>? relatedNewsTitles,
+  }) {
+    return RepresentativeStock(
+      code: code ?? this.code,
+      name: name ?? this.name,
+      marketSymbol: marketSymbol ?? this.marketSymbol,
+      secId: secId ?? this.secId,
+      aggregateWeightPct: aggregateWeightPct ?? this.aggregateWeightPct,
+      weightedScore: weightedScore ?? this.weightedScore,
+      fundCount: fundCount ?? this.fundCount,
+      priorityFundCount: priorityFundCount ?? this.priorityFundCount,
+      reason: reason ?? this.reason,
+      sourceFunds: sourceFunds ?? this.sourceFunds,
+      holdingScore: holdingScore ?? this.holdingScore,
+      marketScore: marketScore ?? this.marketScore,
+      newsScore: newsScore ?? this.newsScore,
+      totalScore: totalScore ?? this.totalScore,
+      isHoldingFocus: isHoldingFocus ?? this.isHoldingFocus,
+      isSectorLeader: isSectorLeader ?? this.isSectorLeader,
+      relatedNewsTitles: relatedNewsTitles ?? this.relatedNewsTitles,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'code': code,
+      'name': name,
+      'marketSymbol': marketSymbol,
+      'secId': secId,
+      'aggregateWeightPct': aggregateWeightPct,
+      'weightedScore': weightedScore,
+      'fundCount': fundCount,
+      'priorityFundCount': priorityFundCount,
+      'reason': reason,
+      'sourceFunds': sourceFunds,
+      'holdingScore': holdingScore,
+      'marketScore': marketScore,
+      'newsScore': newsScore,
+      'totalScore': totalScore,
+      'isHoldingFocus': isHoldingFocus,
+      'isSectorLeader': isSectorLeader,
+      'isOverlappedCore': isOverlappedCore,
+      'relatedNewsTitles': relatedNewsTitles,
+    };
+  }
+}
+
+class StockSelectionResult {
+  const StockSelectionResult({
+    this.holdingFocusStocks = const <RepresentativeStock>[],
+    this.sectorLeaderStocks = const <RepresentativeStock>[],
+    this.summary = '',
+  });
+
+  final List<RepresentativeStock> holdingFocusStocks;
+  final List<RepresentativeStock> sectorLeaderStocks;
+  final String summary;
+
+  List<RepresentativeStock> get mergedStocks {
+    final byCode = <String, RepresentativeStock>{};
+    for (final stock in <RepresentativeStock>[
+      ...holdingFocusStocks,
+      ...sectorLeaderStocks,
+    ]) {
+      final existing = byCode[stock.code];
+      byCode[stock.code] = existing == null
+          ? stock
+          : stock.copyWith(
+              isHoldingFocus: existing.isHoldingFocus || stock.isHoldingFocus,
+              isSectorLeader: existing.isSectorLeader || stock.isSectorLeader,
+              totalScore: existing.totalScore > stock.totalScore
+                  ? existing.totalScore
+                  : stock.totalScore,
+              marketScore: existing.marketScore > stock.marketScore
+                  ? existing.marketScore
+                  : stock.marketScore,
+              newsScore: existing.newsScore > stock.newsScore
+                  ? existing.newsScore
+                  : stock.newsScore,
+              relatedNewsTitles: <String>{
+                ...existing.relatedNewsTitles,
+                ...stock.relatedNewsTitles,
+              }.toList(),
+            );
+    }
+    return byCode.values.toList();
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'holdingFocusStocks': holdingFocusStocks
+          .map((stock) => stock.toJson())
+          .toList(),
+      'sectorLeaderStocks': sectorLeaderStocks
+          .map((stock) => stock.toJson())
+          .toList(),
+      'summary': summary,
+    };
+  }
+}
+
+class StockQuote {
+  const StockQuote({
+    required this.code,
+    required this.name,
+    this.currentPrice,
+    this.previousClose,
+    this.changePct,
+    this.changeAmount,
+    this.tradeAmountYuan,
+    this.quoteTime,
+  });
+
+  final String code;
+  final String name;
+  final double? currentPrice;
+  final double? previousClose;
+  final double? changePct;
+  final double? changeAmount;
+  final double? tradeAmountYuan;
+  final String? quoteTime;
+
+  StockQuote copyWith({
+    String? code,
+    String? name,
+    double? currentPrice,
+    double? previousClose,
+    double? changePct,
+    double? changeAmount,
+    double? tradeAmountYuan,
+    String? quoteTime,
+  }) {
+    return StockQuote(
+      code: code ?? this.code,
+      name: name ?? this.name,
+      currentPrice: currentPrice ?? this.currentPrice,
+      previousClose: previousClose ?? this.previousClose,
+      changePct: changePct ?? this.changePct,
+      changeAmount: changeAmount ?? this.changeAmount,
+      tradeAmountYuan: tradeAmountYuan ?? this.tradeAmountYuan,
+      quoteTime: quoteTime ?? this.quoteTime,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'code': code,
+      'name': name,
+      'currentPrice': currentPrice,
+      'previousClose': previousClose,
+      'changePct': changePct,
+      'changeAmount': changeAmount,
+      'tradeAmountYuan': tradeAmountYuan,
+      'quoteTime': quoteTime,
+    };
+  }
+}
+
+class NewsSignal {
+  const NewsSignal({
+    required this.title,
+    required this.source,
+    required this.publishedAt,
+    required this.url,
+    required this.credibility,
+    required this.targetCode,
+    required this.targetName,
+    this.summary = '',
+  });
+
+  final String title;
+  final String source;
+  final String publishedAt;
+  final String url;
+  final String credibility;
+  final String targetCode;
+  final String targetName;
+  final String summary;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'title': title,
+      'source': source,
+      'publishedAt': publishedAt,
+      'url': url,
+      'credibility': credibility,
+      'targetCode': targetCode,
+      'targetName': targetName,
+      'summary': summary,
+    };
+  }
+}
+
+class SectorSnapshot {
+  const SectorSnapshot({
+    required this.code,
+    required this.name,
+    this.changePct,
+    this.changeAmount,
+    this.turnoverAmountYuan,
+    this.mainNetInflowYuan,
+    this.upCount,
+    this.downCount,
+    this.leadingStockName,
+    this.leadingStockCode,
+    this.leadingStockMarket,
+    this.leadingStockChangePct,
+    this.amplitudePct,
+  });
+
+  final String code;
+  final String name;
+  final double? changePct;
+  final double? changeAmount;
+  final double? turnoverAmountYuan;
+  final double? mainNetInflowYuan;
+  final int? upCount;
+  final int? downCount;
+  final String? leadingStockName;
+  final String? leadingStockCode;
+  final int? leadingStockMarket;
+  final double? leadingStockChangePct;
+  final double? amplitudePct;
+
+  String get sourceUrl {
+    if (code.startsWith('BK')) {
+      return 'https://data.eastmoney.com/bkzj/$code.html';
+    }
+    return 'https://quote.eastmoney.com/unify/r/${leadingStockMarket ?? 0}.$code';
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'code': code,
+      'name': name,
+      'changePct': changePct,
+      'changeAmount': changeAmount,
+      'turnoverAmountYuan': turnoverAmountYuan,
+      'mainNetInflowYuan': mainNetInflowYuan,
+      'upCount': upCount,
+      'downCount': downCount,
+      'leadingStockName': leadingStockName,
+      'leadingStockCode': leadingStockCode,
+      'leadingStockMarket': leadingStockMarket,
+      'leadingStockChangePct': leadingStockChangePct,
+      'amplitudePct': amplitudePct,
+      'sourceUrl': sourceUrl,
+    };
+  }
+}
+
+class CorePoint {
+  const CorePoint({
+    required this.judgement,
+    required this.event,
+    required this.logic,
+    required this.sourceLabel,
+    this.sourceUrl = '',
+  });
+
+  final String judgement;
+  final String event;
+  final String logic;
+  final String sourceLabel;
+  final String sourceUrl;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'judgement': judgement,
+      'event': event,
+      'logic': logic,
+      'sourceLabel': sourceLabel,
+      'sourceUrl': sourceUrl,
+    };
+  }
+
+  factory CorePoint.fromJson(Map<String, dynamic> json) {
+    return CorePoint(
+      judgement: nonEmptyOrFallback(json['judgement']?.toString()),
+      event: nonEmptyOrFallback(json['event']?.toString()),
+      logic: nonEmptyOrFallback(json['logic']?.toString()),
+      sourceLabel: nonEmptyOrFallback(json['sourceLabel']?.toString()),
+      sourceUrl: json['sourceUrl']?.toString() ?? '',
+    );
+  }
+}
+
+class StockMove {
+  const StockMove({
+    required this.code,
+    required this.name,
+    required this.summary,
+    required this.judgement,
+  });
+
+  final String code;
+  final String name;
+  final String summary;
+  final String judgement;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'code': code,
+      'name': name,
+      'summary': summary,
+      'judgement': judgement,
+    };
+  }
+
+  factory StockMove.fromJson(Map<String, dynamic> json) {
+    return StockMove(
+      code: json['code']?.toString() ?? '',
+      name: nonEmptyOrFallback(json['name']?.toString()),
+      summary: nonEmptyOrFallback(json['summary']?.toString()),
+      judgement: nonEmptyOrFallback(json['judgement']?.toString()),
+    );
+  }
+}
+
+class CompanyProgress {
+  const CompanyProgress({
+    this.performanceDelivery = '暂无',
+    this.productIteration = '暂无',
+    this.customerValidation = '暂无',
+    this.massProduction = '暂无',
+  });
+
+  final String performanceDelivery;
+  final String productIteration;
+  final String customerValidation;
+  final String massProduction;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'performanceDelivery': performanceDelivery,
+      'productIteration': productIteration,
+      'customerValidation': customerValidation,
+      'massProduction': massProduction,
+    };
+  }
+
+  factory CompanyProgress.fromJson(Map<String, dynamic> json) {
+    return CompanyProgress(
+      performanceDelivery: nonEmptyOrFallback(
+        json['performanceDelivery']?.toString(),
+      ),
+      productIteration: nonEmptyOrFallback(
+        json['productIteration']?.toString(),
+      ),
+      customerValidation: nonEmptyOrFallback(
+        json['customerValidation']?.toString(),
+      ),
+      massProduction: nonEmptyOrFallback(json['massProduction']?.toString()),
+    );
+  }
+}
+
+class FundObservation {
+  const FundObservation({
+    required this.code,
+    required this.name,
+    required this.disclosedInfo,
+    required this.impact,
+    required this.rationale,
+    required this.basis,
+  });
+
+  final String code;
+  final String name;
+  final String disclosedInfo;
+  final String impact;
+  final String rationale;
+  final String basis;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'code': code,
+      'name': name,
+      'disclosedInfo': disclosedInfo,
+      'impact': impact,
+      'rationale': rationale,
+      'basis': basis,
+    };
+  }
+
+  factory FundObservation.fromJson(Map<String, dynamic> json) {
+    return FundObservation(
+      code: json['code']?.toString() ?? '',
+      name: nonEmptyOrFallback(json['name']?.toString()),
+      disclosedInfo: nonEmptyOrFallback(json['disclosedInfo']?.toString()),
+      impact: nonEmptyOrFallback(json['impact']?.toString(), '中性'),
+      rationale: nonEmptyOrFallback(json['rationale']?.toString()),
+      basis: nonEmptyOrFallback(json['basis']?.toString()),
+    );
+  }
+}
+
+const List<String> kCommunityTopicLabels = <String>[
+  '净值回撤',
+  '经理/公司信任',
+  '补仓/定投',
+  '赎回/清仓',
+  '估值/持仓',
+  '同类比较',
+  '平台/费率/体验',
+  '宏观/行业',
+  '其他',
+];
+
+const List<String> kCommunityBiasLabels = <String>[
+  '亏损厌恶',
+  '近因偏差',
+  '锚定成本',
+  '羊群效应',
+  '过度外推',
+  '确认偏误',
+  '处置效应',
+  '无明显偏差',
+];
+
+class FundForumReply {
+  const FundForumReply({
+    required this.replyId,
+    required this.postId,
+    required this.textSnippet,
+    required this.authorHash,
+    required this.publishedAt,
+    this.likeCount = 0,
+  });
+
+  final String replyId;
+  final String postId;
+  final String textSnippet;
+  final String authorHash;
+  final String publishedAt;
+  final int likeCount;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'replyId': replyId,
+      'postId': postId,
+      'textSnippet': textSnippet,
+      'authorHash': authorHash,
+      'publishedAt': publishedAt,
+      'likeCount': likeCount,
+    };
+  }
+
+  factory FundForumReply.fromJson(Map<String, dynamic> json) {
+    return FundForumReply(
+      replyId: json['replyId']?.toString() ?? '',
+      postId: json['postId']?.toString() ?? '',
+      textSnippet: json['textSnippet']?.toString() ?? '',
+      authorHash: json['authorHash']?.toString() ?? '',
+      publishedAt: json['publishedAt']?.toString() ?? '',
+      likeCount: intFromJson(json['likeCount']),
+    );
+  }
+}
+
+class FundForumPost {
+  const FundForumPost({
+    required this.fundCode,
+    required this.postId,
+    required this.title,
+    required this.textSnippet,
+    required this.authorHash,
+    required this.publishedAt,
+    required this.lastUpdatedAt,
+    required this.url,
+    this.readCount = 0,
+    this.commentCount = 0,
+    this.replies = const <FundForumReply>[],
+  });
+
+  final String fundCode;
+  final String postId;
+  final String title;
+  final String textSnippet;
+  final String authorHash;
+  final String publishedAt;
+  final String lastUpdatedAt;
+  final int readCount;
+  final int commentCount;
+  final String url;
+  final List<FundForumReply> replies;
+
+  FundForumPost copyWith({
+    String? fundCode,
+    String? postId,
+    String? title,
+    String? textSnippet,
+    String? authorHash,
+    String? publishedAt,
+    String? lastUpdatedAt,
+    int? readCount,
+    int? commentCount,
+    String? url,
+    List<FundForumReply>? replies,
+  }) {
+    return FundForumPost(
+      fundCode: fundCode ?? this.fundCode,
+      postId: postId ?? this.postId,
+      title: title ?? this.title,
+      textSnippet: textSnippet ?? this.textSnippet,
+      authorHash: authorHash ?? this.authorHash,
+      publishedAt: publishedAt ?? this.publishedAt,
+      lastUpdatedAt: lastUpdatedAt ?? this.lastUpdatedAt,
+      readCount: readCount ?? this.readCount,
+      commentCount: commentCount ?? this.commentCount,
+      url: url ?? this.url,
+      replies: replies ?? this.replies,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'fundCode': fundCode,
+      'postId': postId,
+      'title': title,
+      'textSnippet': textSnippet,
+      'authorHash': authorHash,
+      'publishedAt': publishedAt,
+      'lastUpdatedAt': lastUpdatedAt,
+      'readCount': readCount,
+      'commentCount': commentCount,
+      'url': url,
+      'replies': replies.map((reply) => reply.toJson()).toList(),
+    };
+  }
+
+  factory FundForumPost.fromJson(Map<String, dynamic> json) {
+    return FundForumPost(
+      fundCode: json['fundCode']?.toString() ?? '',
+      postId: json['postId']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      textSnippet: json['textSnippet']?.toString() ?? '',
+      authorHash: json['authorHash']?.toString() ?? '',
+      publishedAt: json['publishedAt']?.toString() ?? '',
+      lastUpdatedAt: json['lastUpdatedAt']?.toString() ?? '',
+      readCount: intFromJson(json['readCount']),
+      commentCount: intFromJson(json['commentCount']),
+      url: json['url']?.toString() ?? '',
+      replies: (json['replies'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) =>
+                FundForumReply.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(),
+    );
+  }
+}
+
+class CommunityItemLabel {
+  const CommunityItemLabel({
+    required this.itemId,
+    required this.sentiment,
+    this.topics = const <String>[],
+    this.cognitiveBiases = const <String>[],
+    this.holdingAnxietyScore = 0,
+    this.redemptionTendencyScore = 0,
+  });
+
+  final String itemId;
+  final String sentiment;
+  final List<String> topics;
+  final List<String> cognitiveBiases;
+  final int holdingAnxietyScore;
+  final int redemptionTendencyScore;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'itemId': itemId,
+      'sentiment': sentiment,
+      'topics': topics,
+      'cognitiveBiases': cognitiveBiases,
+      'holdingAnxietyScore': holdingAnxietyScore,
+      'redemptionTendencyScore': redemptionTendencyScore,
+    };
+  }
+
+  factory CommunityItemLabel.fromJson(Map<String, dynamic> json) {
+    return CommunityItemLabel(
+      itemId: json['itemId']?.toString() ?? '',
+      sentiment: nonEmptyOrFallback(json['sentiment']?.toString(), '中性'),
+      topics: stringListFromJson(json['topics']),
+      cognitiveBiases: stringListFromJson(json['cognitiveBiases']),
+      holdingAnxietyScore: scoreFromJson(json['holdingAnxietyScore']),
+      redemptionTendencyScore: scoreFromJson(json['redemptionTendencyScore']),
+    );
+  }
+}
+
+class CommunityHighlight {
+  const CommunityHighlight({
+    required this.text,
+    required this.url,
+    this.sentiment = '中性',
+    this.heatScore = 0,
+  });
+
+  final String text;
+  final String url;
+  final String sentiment;
+  final int heatScore;
+
+  bool get hasData => text.trim().isNotEmpty && url.trim().isNotEmpty;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'text': text,
+      'url': url,
+      'sentiment': sentiment,
+      'heatScore': heatScore,
+    };
+  }
+
+  factory CommunityHighlight.fromJson(Map<String, dynamic> json) {
+    return CommunityHighlight(
+      text: json['text']?.toString() ?? '',
+      url: json['url']?.toString() ?? '',
+      sentiment: nonEmptyOrFallback(json['sentiment']?.toString(), '中性'),
+      heatScore: intFromJson(json['heatScore']),
+    );
+  }
+}
+
+class FundCommunityInsight {
+  const FundCommunityInsight({
+    required this.fundCode,
+    required this.fundName,
+    this.postCount = 0,
+    this.replyCount = 0,
+    this.readCount = 0,
+    this.overallSentiment = '中性',
+    this.topTopics = const <String>[],
+    this.topCognitiveBiases = const <String>[],
+    this.holdingAnxietyScore = 0,
+    this.redemptionTendencyScore = 0,
+    this.positivePercentage = 0,
+    this.negativePercentage = 0,
+    this.positiveHighlight = const CommunityHighlight(text: '', url: ''),
+    this.negativeHighlight = const CommunityHighlight(text: '', url: ''),
+    this.summary = '暂无',
+    this.representativeSamples = const <String>[],
+  });
+
+  final String fundCode;
+  final String fundName;
+  final int postCount;
+  final int replyCount;
+  final int readCount;
+  final String overallSentiment;
+  final List<String> topTopics;
+  final List<String> topCognitiveBiases;
+  final int holdingAnxietyScore;
+  final int redemptionTendencyScore;
+  final int positivePercentage;
+  final int negativePercentage;
+  final CommunityHighlight positiveHighlight;
+  final CommunityHighlight negativeHighlight;
+  final String summary;
+  final List<String> representativeSamples;
+
+  bool get hasData => postCount > 0 || replyCount > 0;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'fundCode': fundCode,
+      'fundName': fundName,
+      'postCount': postCount,
+      'replyCount': replyCount,
+      'readCount': readCount,
+      'overallSentiment': overallSentiment,
+      'topTopics': topTopics,
+      'topCognitiveBiases': topCognitiveBiases,
+      'holdingAnxietyScore': holdingAnxietyScore,
+      'redemptionTendencyScore': redemptionTendencyScore,
+      'positivePercentage': positivePercentage,
+      'negativePercentage': negativePercentage,
+      'positiveHighlight': positiveHighlight.toJson(),
+      'negativeHighlight': negativeHighlight.toJson(),
+      'summary': summary,
+      'representativeSamples': representativeSamples,
+    };
+  }
+
+  factory FundCommunityInsight.fromJson(Map<String, dynamic> json) {
+    return FundCommunityInsight(
+      fundCode: json['fundCode']?.toString() ?? '',
+      fundName: json['fundName']?.toString() ?? '',
+      postCount: intFromJson(json['postCount']),
+      replyCount: intFromJson(json['replyCount']),
+      readCount: intFromJson(json['readCount']),
+      overallSentiment: nonEmptyOrFallback(
+        json['overallSentiment']?.toString(),
+        '中性',
+      ),
+      topTopics: stringListFromJson(json['topTopics']),
+      topCognitiveBiases: stringListFromJson(json['topCognitiveBiases']),
+      holdingAnxietyScore: scoreFromJson(json['holdingAnxietyScore']),
+      redemptionTendencyScore: scoreFromJson(json['redemptionTendencyScore']),
+      positivePercentage: scoreFromJson(json['positivePercentage']),
+      negativePercentage: scoreFromJson(json['negativePercentage']),
+      positiveHighlight: json['positiveHighlight'] is Map
+          ? CommunityHighlight.fromJson(
+              Map<String, dynamic>.from(json['positiveHighlight'] as Map),
+            )
+          : const CommunityHighlight(text: '', url: ''),
+      negativeHighlight: json['negativeHighlight'] is Map
+          ? CommunityHighlight.fromJson(
+              Map<String, dynamic>.from(json['negativeHighlight'] as Map),
+            )
+          : const CommunityHighlight(text: '', url: ''),
+      summary: nonEmptyOrFallback(json['summary']?.toString()),
+      representativeSamples: stringListFromJson(json['representativeSamples']),
+    );
+  }
+}
+
+enum CommunityAnalysisStatusKind {
+  skipped,
+  unavailable,
+  noSamples,
+  ruleBased,
+  aiEnhanced,
+  fallback,
+  failed,
+}
+
+String communityAnalysisStatusKindId(CommunityAnalysisStatusKind kind) {
+  switch (kind) {
+    case CommunityAnalysisStatusKind.skipped:
+      return 'skipped';
+    case CommunityAnalysisStatusKind.unavailable:
+      return 'unavailable';
+    case CommunityAnalysisStatusKind.noSamples:
+      return 'noSamples';
+    case CommunityAnalysisStatusKind.ruleBased:
+      return 'ruleBased';
+    case CommunityAnalysisStatusKind.aiEnhanced:
+      return 'aiEnhanced';
+    case CommunityAnalysisStatusKind.fallback:
+      return 'fallback';
+    case CommunityAnalysisStatusKind.failed:
+      return 'failed';
+  }
+}
+
+CommunityAnalysisStatusKind communityAnalysisStatusKindFromId(String? value) {
+  switch (value) {
+    case 'unavailable':
+      return CommunityAnalysisStatusKind.unavailable;
+    case 'noSamples':
+      return CommunityAnalysisStatusKind.noSamples;
+    case 'ruleBased':
+      return CommunityAnalysisStatusKind.ruleBased;
+    case 'aiEnhanced':
+      return CommunityAnalysisStatusKind.aiEnhanced;
+    case 'fallback':
+      return CommunityAnalysisStatusKind.fallback;
+    case 'failed':
+      return CommunityAnalysisStatusKind.failed;
+    case 'skipped':
+    default:
+      return CommunityAnalysisStatusKind.skipped;
+  }
+}
+
+String communityAnalysisStatusLabel(CommunityAnalysisStatusKind kind) {
+  switch (kind) {
+    case CommunityAnalysisStatusKind.skipped:
+      return '未触发';
+    case CommunityAnalysisStatusKind.unavailable:
+      return '不可用';
+    case CommunityAnalysisStatusKind.noSamples:
+      return '无有效样本';
+    case CommunityAnalysisStatusKind.ruleBased:
+      return '规则分析完成';
+    case CommunityAnalysisStatusKind.aiEnhanced:
+      return 'AI 打标完成';
+    case CommunityAnalysisStatusKind.fallback:
+      return '规则兜底';
+    case CommunityAnalysisStatusKind.failed:
+      return '分析失败';
+  }
+}
+
+class CommunityAnalysisStatus {
+  const CommunityAnalysisStatus({
+    this.kind = CommunityAnalysisStatusKind.skipped,
+    this.message = '社区情绪未触发。',
+    this.fundCount = 0,
+    this.postCount = 0,
+    this.replyCount = 0,
+  });
+
+  final CommunityAnalysisStatusKind kind;
+  final String message;
+  final int fundCount;
+  final int postCount;
+  final int replyCount;
+
+  bool get hasSamples => postCount > 0 || replyCount > 0;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'kind': communityAnalysisStatusKindId(kind),
+      'message': message,
+      'fundCount': fundCount,
+      'postCount': postCount,
+      'replyCount': replyCount,
+    };
+  }
+
+  factory CommunityAnalysisStatus.fromJson(Map<String, dynamic> json) {
+    return CommunityAnalysisStatus(
+      kind: communityAnalysisStatusKindFromId(json['kind']?.toString()),
+      message: nonEmptyOrFallback(json['message']?.toString(), '社区情绪未触发。'),
+      fundCount: intFromJson(json['fundCount']),
+      postCount: intFromJson(json['postCount']),
+      replyCount: intFromJson(json['replyCount']),
+    );
+  }
+}
+
+enum AiAnalysisPhase {
+  idle,
+  collectingData,
+  preparingPrompt,
+  waitingForModel,
+  webSearching,
+  reasoning,
+  streamingAnswer,
+  finalizing,
+  completed,
+  failed,
+}
+
+class AiAnalysisProgress {
+  const AiAnalysisProgress({
+    required this.phase,
+    required this.progress,
+    required this.title,
+    required this.detail,
+    this.elapsedSeconds = 0,
+  });
+
+  const AiAnalysisProgress.idle()
+    : phase = AiAnalysisPhase.idle,
+      progress = 0,
+      title = '未开始',
+      detail = '',
+      elapsedSeconds = 0;
+
+  final AiAnalysisPhase phase;
+  final double progress;
+  final String title;
+  final String detail;
+  final int elapsedSeconds;
+
+  bool get isActive =>
+      phase != AiAnalysisPhase.idle &&
+      phase != AiAnalysisPhase.completed &&
+      phase != AiAnalysisPhase.failed;
+
+  AiAnalysisProgress copyWith({
+    AiAnalysisPhase? phase,
+    double? progress,
+    String? title,
+    String? detail,
+    int? elapsedSeconds,
+  }) {
+    return AiAnalysisProgress(
+      phase: phase ?? this.phase,
+      progress: progress ?? this.progress,
+      title: title ?? this.title,
+      detail: detail ?? this.detail,
+      elapsedSeconds: elapsedSeconds ?? this.elapsedSeconds,
+    );
+  }
+}
+
+class CommunityLabelingResult {
+  const CommunityLabelingResult({
+    required this.insights,
+    this.itemLabels = const <CommunityItemLabel>[],
+  });
+
+  final List<FundCommunityInsight> insights;
+  final List<CommunityItemLabel> itemLabels;
+}
+
+class InvestmentOutlook {
+  const InvestmentOutlook({
+    this.shortTerm = '暂无',
+    this.midTerm = '暂无',
+    this.risks = '暂无',
+  });
+
+  final String shortTerm;
+  final String midTerm;
+  final String risks;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'shortTerm': shortTerm,
+      'midTerm': midTerm,
+      'risks': risks,
+    };
+  }
+
+  factory InvestmentOutlook.fromJson(Map<String, dynamic> json) {
+    return InvestmentOutlook(
+      shortTerm: nonEmptyOrFallback(json['shortTerm']?.toString()),
+      midTerm: nonEmptyOrFallback(json['midTerm']?.toString()),
+      risks: nonEmptyOrFallback(json['risks']?.toString()),
+    );
+  }
+}
+
+class ActionDecision {
+  const ActionDecision({
+    this.sentiment,
+    this.suggestedAction = '',
+    this.positionBias = '',
+    this.triggerCondition = '',
+    this.evidenceChain = '',
+    this.maxRisk = '',
+  });
+
+  final BriefSentiment? sentiment;
+  final String suggestedAction;
+  final String positionBias;
+  final String triggerCondition;
+  final String evidenceChain;
+  final String maxRisk;
+
+  bool get isEmpty =>
+      sentiment == null &&
+      suggestedAction.trim().isEmpty &&
+      positionBias.trim().isEmpty &&
+      triggerCondition.trim().isEmpty &&
+      evidenceChain.trim().isEmpty &&
+      maxRisk.trim().isEmpty;
+
+  ActionDecision copyWith({
+    BriefSentiment? sentiment,
+    String? suggestedAction,
+    String? positionBias,
+    String? triggerCondition,
+    String? evidenceChain,
+    String? maxRisk,
+  }) {
+    return ActionDecision(
+      sentiment: sentiment ?? this.sentiment,
+      suggestedAction: suggestedAction ?? this.suggestedAction,
+      positionBias: positionBias ?? this.positionBias,
+      triggerCondition: triggerCondition ?? this.triggerCondition,
+      evidenceChain: evidenceChain ?? this.evidenceChain,
+      maxRisk: maxRisk ?? this.maxRisk,
+    );
+  }
+
+  ActionDecision mergeFallback(ActionDecision fallback) {
+    return ActionDecision(
+      sentiment: sentiment ?? fallback.sentiment,
+      suggestedAction: nonEmptyOrFallback(
+        suggestedAction,
+        fallback.suggestedAction,
+      ),
+      positionBias: nonEmptyOrFallback(positionBias, fallback.positionBias),
+      triggerCondition: nonEmptyOrFallback(
+        triggerCondition,
+        fallback.triggerCondition,
+      ),
+      evidenceChain: nonEmptyOrFallback(evidenceChain, fallback.evidenceChain),
+      maxRisk: nonEmptyOrFallback(maxRisk, fallback.maxRisk),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'sentiment': sentiment == null ? null : briefSentimentLabel(sentiment!),
+      'suggestedAction': suggestedAction,
+      'positionBias': positionBias,
+      'triggerCondition': triggerCondition,
+      'evidenceChain': evidenceChain,
+      'maxRisk': maxRisk,
+    };
+  }
+
+  factory ActionDecision.fromJson(Map<String, dynamic> json) {
+    return ActionDecision(
+      sentiment: _nullableBriefSentimentFromLabel(
+        json['sentiment']?.toString(),
+      ),
+      suggestedAction: json['suggestedAction']?.toString() ?? '',
+      positionBias: json['positionBias']?.toString() ?? '',
+      triggerCondition: json['triggerCondition']?.toString() ?? '',
+      evidenceChain: json['evidenceChain']?.toString() ?? '',
+      maxRisk: json['maxRisk']?.toString() ?? '',
+    );
+  }
+
+  factory ActionDecision.fromBrief({
+    required BriefSentiment sentiment,
+    required String coreReason,
+    required String maxRisk,
+  }) {
+    final action = switch (sentiment) {
+      BriefSentiment.bullish => '可小幅进攻，等待触发条件确认后再加大动作。',
+      BriefSentiment.neutral => '以观察为主，暂不因为单日波动主动追涨杀跌。',
+      BriefSentiment.cautious => '降低进攻性，优先控制回撤和验证负反馈是否扩大。',
+    };
+    final position = switch (sentiment) {
+      BriefSentiment.bullish => '仓位倾向：轻度提高或维持偏进攻。',
+      BriefSentiment.neutral => '仓位倾向：维持现有仓位，等待新证据。',
+      BriefSentiment.cautious => '仓位倾向：偏防守，避免继续加码高波动方向。',
+    };
+    final trigger = switch (sentiment) {
+      BriefSentiment.bullish => '若代表股继续放量走强且公告/新闻证据延续，可确认偏多。',
+      BriefSentiment.neutral => '若持仓代表股与板块龙头重新共振，再考虑提高动作级别。',
+      BriefSentiment.cautious => '若资金流出扩大或重仓代表股继续承压，应继续降低进攻性。',
+    };
+    return ActionDecision(
+      sentiment: sentiment,
+      suggestedAction: action,
+      positionBias: position,
+      triggerCondition: trigger,
+      evidenceChain: coreReason,
+      maxRisk: maxRisk,
+    );
+  }
+}
+
+class StructuredBriefAnalysis {
+  const StructuredBriefAnalysis({
+    this.majorUpdate,
+    this.corePoints,
+    this.marketOverview,
+    this.stockMoves,
+    this.companyProgress,
+    this.policyIndustry,
+    this.fundObservations,
+    this.outlook,
+    this.sentiment,
+    this.coreReason,
+    this.maxRisk,
+    this.actionDecision,
+    this.markdown = '',
+  });
+
+  final String? majorUpdate;
+  final List<CorePoint>? corePoints;
+  final String? marketOverview;
+  final List<StockMove>? stockMoves;
+  final CompanyProgress? companyProgress;
+  final String? policyIndustry;
+  final List<FundObservation>? fundObservations;
+  final InvestmentOutlook? outlook;
+  final BriefSentiment? sentiment;
+  final String? coreReason;
+  final String? maxRisk;
+  final ActionDecision? actionDecision;
+  final String markdown;
+
+  bool get hasStructuredContent =>
+      majorUpdate != null ||
+      corePoints != null ||
+      marketOverview != null ||
+      stockMoves != null ||
+      companyProgress != null ||
+      policyIndustry != null ||
+      fundObservations != null ||
+      outlook != null ||
+      sentiment != null ||
+      coreReason != null ||
+      maxRisk != null ||
+      actionDecision != null;
+
+  CpoBrief mergeInto(CpoBrief baseBrief, {required String originalText}) {
+    final nextSentiment = sentiment ?? baseBrief.sentiment;
+    final nextCoreReason = nonEmptyOrFallback(coreReason, baseBrief.coreReason);
+    final nextMaxRisk = nonEmptyOrFallback(maxRisk, baseBrief.maxRisk);
+    final fallbackDecision = ActionDecision.fromBrief(
+      sentiment: nextSentiment,
+      coreReason: nextCoreReason,
+      maxRisk: nextMaxRisk,
+    );
+    final nextDecision = (actionDecision ?? const ActionDecision())
+        .mergeFallback(fallbackDecision);
+    final displayMarkdown = markdown.trim().isNotEmpty
+        ? markdown.trim()
+        : _structuredBriefMarkdown(this, baseBrief, originalText);
+    return baseBrief.copyWith(
+      majorUpdate: majorUpdate ?? baseBrief.majorUpdate,
+      corePoints: corePoints ?? baseBrief.corePoints,
+      marketOverview: marketOverview ?? baseBrief.marketOverview,
+      stockMoves: stockMoves ?? baseBrief.stockMoves,
+      companyProgress: companyProgress ?? baseBrief.companyProgress,
+      policyIndustry: policyIndustry ?? baseBrief.policyIndustry,
+      fundObservations: fundObservations ?? baseBrief.fundObservations,
+      outlook: outlook ?? baseBrief.outlook,
+      sentiment: nextSentiment,
+      coreReason: nextCoreReason,
+      maxRisk: nextMaxRisk,
+      actionDecision: nextDecision,
+      aiAnalysisMarkdown: displayMarkdown,
+    );
+  }
+
+  factory StructuredBriefAnalysis.fromJson(Map<String, dynamic> json) {
+    final source = json['brief'] is Map
+        ? Map<String, dynamic>.from(json['brief'] as Map)
+        : json;
+    final actionJson =
+        source['actionDecision'] ?? source['action'] ?? source['decision'];
+    return StructuredBriefAnalysis(
+      majorUpdate: _stringOrNull(source['majorUpdate']),
+      corePoints: _corePointsFromJsonValue(source['corePoints']),
+      marketOverview: _stringOrNull(
+        source['marketOverview'] ?? source['market'],
+      ),
+      stockMoves: _stockMovesFromJsonValue(source['stockMoves']),
+      companyProgress: source['companyProgress'] is Map
+          ? CompanyProgress.fromJson(
+              Map<String, dynamic>.from(source['companyProgress'] as Map),
+            )
+          : null,
+      policyIndustry: _stringOrNull(source['policyIndustry']),
+      fundObservations: _fundObservationsFromJsonValue(
+        source['fundObservations'],
+      ),
+      outlook: source['outlook'] is Map
+          ? InvestmentOutlook.fromJson(
+              Map<String, dynamic>.from(source['outlook'] as Map),
+            )
+          : null,
+      sentiment: _nullableBriefSentimentFromLabel(
+        source['sentiment']?.toString() ??
+            source['tradingConclusion']?.toString(),
+      ),
+      coreReason: _stringOrNull(source['coreReason']),
+      maxRisk: _stringOrNull(source['maxRisk']),
+      actionDecision: actionJson is Map
+          ? ActionDecision.fromJson(Map<String, dynamic>.from(actionJson))
+          : null,
+      markdown:
+          _stringOrNull(source['markdown'] ?? source['aiAnalysisMarkdown']) ??
+          '',
+    );
+  }
+
+  static StructuredBriefAnalysis? tryParse(String rawText) {
+    final jsonText = _extractJsonObjectText(rawText);
+    if (jsonText == null) {
+      return null;
+    }
+    try {
+      final decoded = jsonDecode(jsonText);
+      if (decoded is! Map) {
+        return null;
+      }
+      final analysis = StructuredBriefAnalysis.fromJson(
+        Map<String, dynamic>.from(decoded),
+      );
+      return analysis.hasStructuredContent ||
+              analysis.markdown.trim().isNotEmpty
+          ? analysis
+          : null;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+String? _stringOrNull(dynamic value) {
+  final text = value?.toString().trim() ?? '';
+  return text.isEmpty ? null : text;
+}
+
+List<CorePoint>? _corePointsFromJsonValue(dynamic value) {
+  final points = (value as List<dynamic>? ?? const <dynamic>[])
+      .whereType<Map>()
+      .map((entry) => CorePoint.fromJson(Map<String, dynamic>.from(entry)))
+      .toList();
+  return points.isEmpty ? null : points;
+}
+
+List<StockMove>? _stockMovesFromJsonValue(dynamic value) {
+  final moves = (value as List<dynamic>? ?? const <dynamic>[])
+      .whereType<Map>()
+      .map((entry) => StockMove.fromJson(Map<String, dynamic>.from(entry)))
+      .toList();
+  return moves.isEmpty ? null : moves;
+}
+
+List<FundObservation>? _fundObservationsFromJsonValue(dynamic value) {
+  final observations = (value as List<dynamic>? ?? const <dynamic>[])
+      .whereType<Map>()
+      .map(
+        (entry) => FundObservation.fromJson(Map<String, dynamic>.from(entry)),
+      )
+      .toList();
+  return observations.isEmpty ? null : observations;
+}
+
+String? _extractJsonObjectText(String rawText) {
+  final trimmed = rawText.trim();
+  if (trimmed.isEmpty) {
+    return null;
+  }
+  final fenced = RegExp(
+    r'```(?:json)?\s*([\s\S]*?)\s*```',
+    caseSensitive: false,
+  ).firstMatch(trimmed);
+  final source = fenced?.group(1)?.trim() ?? trimmed;
+  final start = source.indexOf('{');
+  if (start < 0) {
+    return null;
+  }
+  var depth = 0;
+  var inString = false;
+  var escaped = false;
+  for (var index = start; index < source.length; index += 1) {
+    final unit = source.codeUnitAt(index);
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (unit == 0x5C) {
+        escaped = true;
+      } else if (unit == 0x22) {
+        inString = false;
+      }
+      continue;
+    }
+    if (unit == 0x22) {
+      inString = true;
+      continue;
+    }
+    if (unit == 0x7B) {
+      depth += 1;
+    } else if (unit == 0x7D) {
+      depth -= 1;
+      if (depth == 0) {
+        return source.substring(start, index + 1);
+      }
+    }
+  }
+  return null;
+}
+
+String _structuredBriefMarkdown(
+  StructuredBriefAnalysis analysis,
+  CpoBrief baseBrief,
+  String originalText,
+) {
+  if (originalText.trim().startsWith('##')) {
+    return originalText.trim();
+  }
+  final corePoints = analysis.corePoints ?? baseBrief.corePoints;
+  final stockMoves = analysis.stockMoves ?? baseBrief.stockMoves;
+  final company = analysis.companyProgress ?? baseBrief.companyProgress;
+  final observations = analysis.fundObservations ?? baseBrief.fundObservations;
+  final outlook = analysis.outlook ?? baseBrief.outlook;
+  final decision =
+      (analysis.actionDecision ?? baseBrief.effectiveActionDecision)
+          .mergeFallback(
+            ActionDecision.fromBrief(
+              sentiment: analysis.sentiment ?? baseBrief.sentiment,
+              coreReason: analysis.coreReason ?? baseBrief.coreReason,
+              maxRisk: analysis.maxRisk ?? baseBrief.maxRisk,
+            ),
+          );
+  return '''
+## 【重大更新】
+${analysis.majorUpdate ?? baseBrief.majorUpdate}
+
+## 【核心要点】
+${corePoints.map((point) => '- **${point.judgement}** ${point.event} ${point.logic} ${point.sourceLabel}'.trim()).join('\n')}
+
+## 【市场行情与个股】
+${analysis.marketOverview ?? baseBrief.marketOverview}
+${stockMoves.map((item) => '- ${item.name}：${item.summary} ${item.judgement}'.trim()).join('\n')}
+
+## 【公司与技术进展】
+业绩兑现：${company.performanceDelivery}
+产品迭代：${company.productIteration}
+客户验证：${company.customerValidation}
+量产突破：${company.massProduction}
+
+## 【政策与行业动态】
+${analysis.policyIndustry ?? baseBrief.policyIndustry}
+
+## 【重点基金观察】
+${observations.map((item) => '### ${item.code} ${item.name}\n1. 已披露信息：${item.disclosedInfo}\n2. 影响判断：${item.impact}，${item.rationale}\n3. 标注依据来源：${item.basis}').join('\n\n')}
+
+## 【投资观察与风险提示】
+短期催化：${outlook.shortTerm}
+中期逻辑：${outlook.midTerm}
+当前主要风险：${outlook.risks}
+
+## 【交易结论】
+交易结论：${briefSentimentLabel(decision.sentiment ?? baseBrief.sentiment)}
+核心理由：${analysis.coreReason ?? baseBrief.coreReason}
+最大风险：${analysis.maxRisk ?? baseBrief.maxRisk}
+建议动作：${decision.suggestedAction}
+仓位倾向：${decision.positionBias}
+触发条件：${decision.triggerCondition}
+证据链：${decision.evidenceChain}
+'''
+      .trim();
+}
+
+BriefSentiment? _nullableBriefSentimentFromLabel(String? value) {
+  if (value == null || value.trim().isEmpty) {
+    return null;
+  }
+  switch (value.trim()) {
+    case '偏多':
+      return BriefSentiment.bullish;
+    case '偏谨慎':
+      return BriefSentiment.cautious;
+    case '中性':
+      return BriefSentiment.neutral;
+    default:
+      return null;
+  }
+}
+
+class CpoBrief {
+  const CpoBrief({
+    required this.engine,
+    required this.generatedAtIso,
+    required this.majorUpdate,
+    required this.corePoints,
+    required this.marketOverview,
+    required this.stockMoves,
+    required this.companyProgress,
+    required this.policyIndustry,
+    required this.fundObservations,
+    required this.outlook,
+    required this.sentiment,
+    required this.coreReason,
+    required this.maxRisk,
+    this.communityInsights = const <FundCommunityInsight>[],
+    this.communityStatus = const CommunityAnalysisStatus(),
+    this.actionDecision = const ActionDecision(),
+    this.aiAnalysisMarkdown = '',
+    this.dataQuality = DataQuality.complete,
+    this.sourceStatuses = const <SourceStatus>[],
+    this.dataWarnings = const <DataWarning>[],
+  });
+
+  final String engine;
+  final String generatedAtIso;
+  final String majorUpdate;
+  final List<CorePoint> corePoints;
+  final String marketOverview;
+  final List<StockMove> stockMoves;
+  final CompanyProgress companyProgress;
+  final String policyIndustry;
+  final List<FundObservation> fundObservations;
+  final InvestmentOutlook outlook;
+  final BriefSentiment sentiment;
+  final String coreReason;
+  final String maxRisk;
+  final List<FundCommunityInsight> communityInsights;
+  final CommunityAnalysisStatus communityStatus;
+  final ActionDecision actionDecision;
+  final String aiAnalysisMarkdown;
+  final DataQuality dataQuality;
+  final List<SourceStatus> sourceStatuses;
+  final List<DataWarning> dataWarnings;
+
+  DateTime get generatedAt =>
+      DateTime.tryParse(generatedAtIso) ?? DateTime.now();
+
+  ActionDecision get effectiveActionDecision {
+    final fallback = ActionDecision.fromBrief(
+      sentiment: sentiment,
+      coreReason: coreReason,
+      maxRisk: maxRisk,
+    );
+    if (actionDecision.isEmpty) {
+      return fallback;
+    }
+    return actionDecision.mergeFallback(fallback);
+  }
+
+  CpoBrief copyWith({
+    String? engine,
+    String? generatedAtIso,
+    String? majorUpdate,
+    List<CorePoint>? corePoints,
+    String? marketOverview,
+    List<StockMove>? stockMoves,
+    CompanyProgress? companyProgress,
+    String? policyIndustry,
+    List<FundObservation>? fundObservations,
+    InvestmentOutlook? outlook,
+    BriefSentiment? sentiment,
+    String? coreReason,
+    String? maxRisk,
+    List<FundCommunityInsight>? communityInsights,
+    CommunityAnalysisStatus? communityStatus,
+    ActionDecision? actionDecision,
+    String? aiAnalysisMarkdown,
+    DataQuality? dataQuality,
+    List<SourceStatus>? sourceStatuses,
+    List<DataWarning>? dataWarnings,
+  }) {
+    return CpoBrief(
+      engine: engine ?? this.engine,
+      generatedAtIso: generatedAtIso ?? this.generatedAtIso,
+      majorUpdate: majorUpdate ?? this.majorUpdate,
+      corePoints: corePoints ?? this.corePoints,
+      marketOverview: marketOverview ?? this.marketOverview,
+      stockMoves: stockMoves ?? this.stockMoves,
+      companyProgress: companyProgress ?? this.companyProgress,
+      policyIndustry: policyIndustry ?? this.policyIndustry,
+      fundObservations: fundObservations ?? this.fundObservations,
+      outlook: outlook ?? this.outlook,
+      sentiment: sentiment ?? this.sentiment,
+      coreReason: coreReason ?? this.coreReason,
+      maxRisk: maxRisk ?? this.maxRisk,
+      communityInsights: communityInsights ?? this.communityInsights,
+      communityStatus: communityStatus ?? this.communityStatus,
+      actionDecision: actionDecision ?? this.actionDecision,
+      aiAnalysisMarkdown: aiAnalysisMarkdown ?? this.aiAnalysisMarkdown,
+      dataQuality: dataQuality ?? this.dataQuality,
+      sourceStatuses: sourceStatuses ?? this.sourceStatuses,
+      dataWarnings: dataWarnings ?? this.dataWarnings,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'engine': engine,
+      'generatedAtIso': generatedAtIso,
+      'majorUpdate': majorUpdate,
+      'corePoints': corePoints.map((point) => point.toJson()).toList(),
+      'marketOverview': marketOverview,
+      'stockMoves': stockMoves.map((item) => item.toJson()).toList(),
+      'companyProgress': companyProgress.toJson(),
+      'policyIndustry': policyIndustry,
+      'fundObservations': fundObservations
+          .map((item) => item.toJson())
+          .toList(),
+      'outlook': outlook.toJson(),
+      'sentiment': briefSentimentLabel(sentiment),
+      'coreReason': coreReason,
+      'maxRisk': maxRisk,
+      'communityInsights': communityInsights
+          .map((insight) => insight.toJson())
+          .toList(),
+      'communityStatus': communityStatus.toJson(),
+      'actionDecision': effectiveActionDecision.toJson(),
+      'aiAnalysisMarkdown': aiAnalysisMarkdown,
+      'dataQuality': dataQualityId(dataQuality),
+      'sourceStatuses': sourceStatuses
+          .map((status) => status.toJson())
+          .toList(),
+      'dataWarnings': dataWarnings.map((warning) => warning.toJson()).toList(),
+    };
+  }
+
+  factory CpoBrief.fromJson(Map<String, dynamic> json) {
+    return CpoBrief(
+      engine: json['engine']?.toString() ?? '',
+      generatedAtIso:
+          json['generatedAtIso']?.toString() ??
+          DateTime.now().toIso8601String(),
+      majorUpdate: nonEmptyOrFallback(json['majorUpdate']?.toString()),
+      corePoints: (json['corePoints'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map((entry) => CorePoint.fromJson(Map<String, dynamic>.from(entry)))
+          .toList(),
+      marketOverview: nonEmptyOrFallback(json['marketOverview']?.toString()),
+      stockMoves: (json['stockMoves'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map((entry) => StockMove.fromJson(Map<String, dynamic>.from(entry)))
+          .toList(),
+      companyProgress: CompanyProgress.fromJson(
+        (json['companyProgress'] as Map<String, dynamic>?) ??
+            <String, dynamic>{},
+      ),
+      policyIndustry: nonEmptyOrFallback(json['policyIndustry']?.toString()),
+      fundObservations:
+          (json['fundObservations'] as List<dynamic>? ?? <dynamic>[])
+              .whereType<Map>()
+              .map(
+                (entry) =>
+                    FundObservation.fromJson(Map<String, dynamic>.from(entry)),
+              )
+              .toList(),
+      outlook: InvestmentOutlook.fromJson(
+        (json['outlook'] as Map<String, dynamic>?) ?? <String, dynamic>{},
+      ),
+      sentiment: briefSentimentFromLabel(json['sentiment']?.toString()),
+      coreReason: nonEmptyOrFallback(json['coreReason']?.toString()),
+      maxRisk: nonEmptyOrFallback(json['maxRisk']?.toString()),
+      communityInsights:
+          (json['communityInsights'] as List<dynamic>? ?? <dynamic>[])
+              .whereType<Map>()
+              .map(
+                (entry) => FundCommunityInsight.fromJson(
+                  Map<String, dynamic>.from(entry),
+                ),
+              )
+              .toList(),
+      communityStatus: json['communityStatus'] is Map
+          ? CommunityAnalysisStatus.fromJson(
+              Map<String, dynamic>.from(json['communityStatus'] as Map),
+            )
+          : const CommunityAnalysisStatus(),
+      actionDecision: json['actionDecision'] is Map
+          ? ActionDecision.fromJson(
+              Map<String, dynamic>.from(json['actionDecision'] as Map),
+            )
+          : const ActionDecision(),
+      aiAnalysisMarkdown: json['aiAnalysisMarkdown']?.toString() ?? '',
+      dataQuality: json.containsKey('dataQuality')
+          ? dataQualityFromId(json['dataQuality']?.toString())
+          : DataQuality.complete,
+      sourceStatuses: (json['sourceStatuses'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) => SourceStatus.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(),
+      dataWarnings: (json['dataWarnings'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) => DataWarning.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(),
+    );
+  }
+
+  String encode() {
+    return jsonEncode(toJson());
+  }
+
+  factory CpoBrief.decode(String value) {
+    return CpoBrief.fromJson(jsonDecode(value) as Map<String, dynamic>);
+  }
+}
+
+typedef InvestmentBrief = CpoBrief;
+
+class BriefBundle {
+  const BriefBundle({
+    required this.brief,
+    required this.quotes,
+    required this.signals,
+    required this.fundSnapshots,
+    this.sectorSnapshot,
+    this.holdingFocusStocks = const <RepresentativeStock>[],
+    this.sectorLeaderStocks = const <RepresentativeStock>[],
+    this.stockSelectionSummary = '',
+    this.communityInsights = const <FundCommunityInsight>[],
+    this.communityStatus = const CommunityAnalysisStatus(),
+    this.warnings = const <String>[],
+    this.dataQuality = DataQuality.complete,
+    this.sourceStatuses = const <SourceStatus>[],
+    this.dataWarnings = const <DataWarning>[],
+  });
+
+  final InvestmentBrief brief;
+  final List<StockQuote> quotes;
+  final List<NewsSignal> signals;
+  final Map<String, FundSnapshot> fundSnapshots;
+  final SectorSnapshot? sectorSnapshot;
+  final List<RepresentativeStock> holdingFocusStocks;
+  final List<RepresentativeStock> sectorLeaderStocks;
+  final String stockSelectionSummary;
+  final List<FundCommunityInsight> communityInsights;
+  final CommunityAnalysisStatus communityStatus;
+  final List<String> warnings;
+  final DataQuality dataQuality;
+  final List<SourceStatus> sourceStatuses;
+  final List<DataWarning> dataWarnings;
+}
+
+class BriefChatMessage {
+  const BriefChatMessage({
+    required this.id,
+    required this.role,
+    required this.content,
+    required this.createdAtIso,
+  });
+
+  final String id;
+  final String role;
+  final String content;
+  final String createdAtIso;
+
+  bool get isUser => role == 'user';
+  bool get isAssistant => role == 'assistant';
+
+  DateTime get createdAt => DateTime.tryParse(createdAtIso) ?? DateTime.now();
+
+  BriefChatMessage copyWith({
+    String? id,
+    String? role,
+    String? content,
+    String? createdAtIso,
+  }) {
+    return BriefChatMessage(
+      id: id ?? this.id,
+      role: role ?? this.role,
+      content: content ?? this.content,
+      createdAtIso: createdAtIso ?? this.createdAtIso,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'role': role,
+      'content': content,
+      'createdAtIso': createdAtIso,
+    };
+  }
+
+  factory BriefChatMessage.fromJson(Map<String, dynamic> json) {
+    final role = json['role']?.toString() == 'assistant' ? 'assistant' : 'user';
+    return BriefChatMessage(
+      id: json['id']?.toString() ?? '',
+      role: role,
+      content: json['content']?.toString() ?? '',
+      createdAtIso:
+          json['createdAtIso']?.toString() ?? DateTime.now().toIso8601String(),
+    );
+  }
+}
+
+class BriefChatSession {
+  const BriefChatSession({
+    this.id = '',
+    required this.sector,
+    this.briefGeneratedAtIso = '',
+    this.briefAiMarkdown = '',
+    this.messages = const <BriefChatMessage>[],
+    this.updatedAtIso = '',
+  });
+
+  final String id;
+  final InvestmentSector sector;
+  final String briefGeneratedAtIso;
+  final String briefAiMarkdown;
+  final List<BriefChatMessage> messages;
+  final String updatedAtIso;
+
+  DateTime get briefGeneratedAt =>
+      DateTime.tryParse(briefGeneratedAtIso) ?? DateTime.now();
+
+  DateTime get updatedAt => DateTime.tryParse(updatedAtIso) ?? briefGeneratedAt;
+
+  bool get hasAiMarkdown => briefAiMarkdown.trim().isNotEmpty;
+
+  bool get hasMessages => messages.isNotEmpty;
+
+  BriefChatSession copyWith({
+    String? id,
+    InvestmentSector? sector,
+    String? briefGeneratedAtIso,
+    String? briefAiMarkdown,
+    List<BriefChatMessage>? messages,
+    String? updatedAtIso,
+  }) {
+    return BriefChatSession(
+      id: id ?? this.id,
+      sector: sector ?? this.sector,
+      briefGeneratedAtIso: briefGeneratedAtIso ?? this.briefGeneratedAtIso,
+      briefAiMarkdown: briefAiMarkdown ?? this.briefAiMarkdown,
+      messages: messages ?? this.messages,
+      updatedAtIso: updatedAtIso ?? this.updatedAtIso,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'sector': investmentSectorId(sector),
+      'briefGeneratedAtIso': briefGeneratedAtIso,
+      'briefAiMarkdown': briefAiMarkdown,
+      'messages': messages.map((message) => message.toJson()).toList(),
+      'updatedAtIso': updatedAtIso,
+    };
+  }
+
+  factory BriefChatSession.fromJson(Map<String, dynamic> json) {
+    final sector = investmentSectorFromId(json['sector']?.toString());
+    final generatedAt =
+        json['briefGeneratedAtIso']?.toString() ??
+        DateTime.now().toIso8601String();
+    final id = json['id']?.toString() ?? 'brief_$generatedAt';
+    return BriefChatSession(
+      id: id,
+      sector: sector,
+      briefGeneratedAtIso: generatedAt,
+      briefAiMarkdown: json['briefAiMarkdown']?.toString() ?? '',
+      messages: (json['messages'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) =>
+                BriefChatMessage.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .where((message) => message.id.trim().isNotEmpty)
+          .toList(),
+      updatedAtIso: json['updatedAtIso']?.toString() ?? generatedAt,
+    );
+  }
+}
+
+class BriefContext {
+  const BriefContext({
+    required this.generatedAt,
+    required this.priorityFunds,
+    required this.regularFunds,
+    required this.quotes,
+    required this.signals,
+    this.sectorConfig = kCpoSectorConfig,
+    this.representativeStocks = const <RepresentativeStock>[],
+    this.holdingFocusStocks = const <RepresentativeStock>[],
+    this.sectorLeaderStocks = const <RepresentativeStock>[],
+    this.stockSelectionSummary = '',
+    this.communityInsights = const <FundCommunityInsight>[],
+    this.communityStatus = const CommunityAnalysisStatus(),
+    this.sectorSnapshot,
+    this.dataQuality = DataQuality.complete,
+    this.sourceStatuses = const <SourceStatus>[],
+    this.dataWarnings = const <DataWarning>[],
+  });
+
+  final DateTime generatedAt;
+  final SectorConfig sectorConfig;
+  final List<FundSnapshot> priorityFunds;
+  final List<FundSnapshot> regularFunds;
+  final List<StockQuote> quotes;
+  final List<NewsSignal> signals;
+  final List<RepresentativeStock> representativeStocks;
+  final List<RepresentativeStock> holdingFocusStocks;
+  final List<RepresentativeStock> sectorLeaderStocks;
+  final String stockSelectionSummary;
+  final List<FundCommunityInsight> communityInsights;
+  final CommunityAnalysisStatus communityStatus;
+  final SectorSnapshot? sectorSnapshot;
+  final DataQuality dataQuality;
+  final List<SourceStatus> sourceStatuses;
+  final List<DataWarning> dataWarnings;
+
+  Map<String, dynamic> toJson() {
+    final quoteByCode = <String, StockQuote>{
+      for (final quote in quotes) quote.code: quote,
+    };
+    final effectiveHoldingFocusStocks = holdingFocusStocks.isEmpty
+        ? representativeStocks
+        : holdingFocusStocks;
+    return <String, dynamic>{
+      'generatedAt': generatedAt.toIso8601String(),
+      'sectorConfig': sectorConfig.toPromptJson(),
+      'sector': sectorSnapshot?.toJson(),
+      'stockSelectionSummary': stockSelectionSummary,
+      'focusStocks': effectiveHoldingFocusStocks.map((stock) {
+        return <String, dynamic>{
+          ...stock.toJson(),
+          'quote': quoteByCode[stock.code]?.toJson(),
+        };
+      }).toList(),
+      'holdingFocusStocks': effectiveHoldingFocusStocks.map((stock) {
+        return <String, dynamic>{
+          ...stock.toJson(),
+          'quote': quoteByCode[stock.code]?.toJson(),
+        };
+      }).toList(),
+      'sectorLeaderStocks': sectorLeaderStocks.map((stock) {
+        return <String, dynamic>{
+          ...stock.toJson(),
+          'quote': quoteByCode[stock.code]?.toJson(),
+        };
+      }).toList(),
+      'coreStocks': quotes.map((quote) => quote.toJson()).toList(),
+      'signals': signals.map((signal) => signal.toJson()).toList(),
+      'priorityFunds': priorityFunds.map((fund) => fund.toJson()).toList(),
+      'regularFunds': regularFunds.map((fund) => fund.toJson()).toList(),
+      'communityInsights': communityInsights
+          .map((insight) => insight.toJson())
+          .toList(),
+      'communityStatus': communityStatus.toJson(),
+      'dataQuality': dataQualityId(dataQuality),
+      'sourceStatuses': sourceStatuses
+          .map((status) => status.toJson())
+          .toList(),
+      'dataWarnings': dataWarnings.map((warning) => warning.toJson()).toList(),
+      'ecosystem': sectorConfig.ecosystem,
+      'themes': sectorConfig.themes,
+    };
+  }
+
+  String toPromptPayload() {
+    return const JsonEncoder.withIndent('  ').convert(toJson());
+  }
+
+  Map<String, dynamic> toCompactPromptJson() {
+    final quoteByCode = <String, StockQuote>{
+      for (final quote in quotes) quote.code: quote,
+    };
+    final effectiveHoldingFocusStocks = holdingFocusStocks.isEmpty
+        ? representativeStocks
+        : holdingFocusStocks;
+    return <String, dynamic>{
+      'generatedAt': generatedAt.toIso8601String(),
+      'sectorConfig': sectorConfig.toPromptJson(),
+      'sector': sectorSnapshot?.toJson(),
+      'stockSelectionSummary': _compactPromptText(stockSelectionSummary, 240),
+      'focusStocks': effectiveHoldingFocusStocks
+          .take(12)
+          .map(
+            (stock) =>
+                _compactRepresentativeStockJson(stock, quoteByCode[stock.code]),
+          )
+          .toList(),
+      'holdingFocusStocks': effectiveHoldingFocusStocks
+          .take(12)
+          .map(
+            (stock) =>
+                _compactRepresentativeStockJson(stock, quoteByCode[stock.code]),
+          )
+          .toList(),
+      'sectorLeaderStocks': sectorLeaderStocks
+          .take(12)
+          .map(
+            (stock) =>
+                _compactRepresentativeStockJson(stock, quoteByCode[stock.code]),
+          )
+          .toList(),
+      'coreStocks': quotes.take(20).map(_compactStockQuoteJson).toList(),
+      'signals': signals.take(20).map(_compactNewsSignalJson).toList(),
+      'priorityFunds': priorityFunds
+          .map((fund) => fund.toCompactPromptJson())
+          .toList(),
+      'regularFunds': regularFunds
+          .take(8)
+          .map((fund) => fund.toCompactPromptJson())
+          .toList(),
+      'communityInsights': communityInsights
+          .map(_compactCommunityInsightJson)
+          .toList(),
+      'communityStatus': communityStatus.toJson(),
+      'dataQuality': dataQualityId(dataQuality),
+      'sourceStatuses': sourceStatuses.map(_compactSourceStatusJson).toList(),
+      'dataWarnings': dataWarnings.map(_compactDataWarningJson).toList(),
+      'themes': sectorConfig.themes,
+      'ecosystem': sectorConfig.ecosystem,
+    };
+  }
+
+  String toCompactPromptPayload() {
+    return const JsonEncoder.withIndent('  ').convert(toCompactPromptJson());
+  }
+}
+
+Map<String, dynamic> _compactRepresentativeStockJson(
+  RepresentativeStock stock,
+  StockQuote? quote,
+) {
+  return <String, dynamic>{
+    'code': stock.code,
+    'name': stock.name,
+    'marketSymbol': stock.marketSymbol,
+    if (stock.secId.trim().isNotEmpty) 'secId': stock.secId,
+    'aggregateWeightPct': _compactNumber(stock.aggregateWeightPct),
+    'fundCount': stock.fundCount,
+    'priorityFundCount': stock.priorityFundCount,
+    'sourceFunds': stock.sourceFunds.take(5).toList(),
+    'isHoldingFocus': stock.isHoldingFocus,
+    'isSectorLeader': stock.isSectorLeader,
+    'isOverlappedCore': stock.isOverlappedCore,
+    'holdingScore': _compactNumber(stock.holdingScore),
+    'marketScore': _compactNumber(stock.marketScore),
+    'newsScore': _compactNumber(stock.newsScore),
+    'totalScore': _compactNumber(stock.totalScore),
+    'reason': _compactPromptText(stock.reason, 160),
+    'quote': quote == null ? null : _compactStockQuoteJson(quote),
+    'relatedNewsTitles': stock.relatedNewsTitles
+        .take(3)
+        .map((title) => _compactPromptText(title, 80))
+        .toList(),
+  };
+}
+
+Map<String, dynamic> _compactStockQuoteJson(StockQuote quote) {
+  return <String, dynamic>{
+    'code': quote.code,
+    'name': quote.name,
+    'currentPrice': _compactNumber(quote.currentPrice),
+    'changePct': _compactNumber(quote.changePct),
+    'changeAmount': _compactNumber(quote.changeAmount),
+    'tradeAmountYuan': _compactNumber(quote.tradeAmountYuan, 0),
+    'quoteTime': quote.quoteTime,
+  };
+}
+
+Map<String, dynamic> _compactNewsSignalJson(NewsSignal signal) {
+  return <String, dynamic>{
+    'title': _compactPromptText(signal.title, 120),
+    'source': signal.source,
+    'publishedAt': signal.publishedAt,
+    'url': signal.url,
+    'credibility': signal.credibility,
+    'targetCode': signal.targetCode,
+    'targetName': signal.targetName,
+    if (signal.summary.trim().isNotEmpty)
+      'summary': _compactPromptText(signal.summary, 180),
+  };
+}
+
+Map<String, dynamic> _compactCommunityInsightJson(
+  FundCommunityInsight insight,
+) {
+  return <String, dynamic>{
+    'fundCode': insight.fundCode,
+    'fundName': insight.fundName,
+    'postCount': insight.postCount,
+    'replyCount': insight.replyCount,
+    'readCount': insight.readCount,
+    'overallSentiment': insight.overallSentiment,
+    'topTopics': insight.topTopics.take(3).toList(),
+    'topCognitiveBiases': insight.topCognitiveBiases.take(3).toList(),
+    'holdingAnxietyScore': insight.holdingAnxietyScore,
+    'redemptionTendencyScore': insight.redemptionTendencyScore,
+    'positivePercentage': insight.positivePercentage,
+    'negativePercentage': insight.negativePercentage,
+    'summary': _compactPromptText(insight.summary, 180),
+    if (insight.positiveHighlight.hasData)
+      'positiveHighlight': insight.positiveHighlight.toJson(),
+    if (insight.negativeHighlight.hasData)
+      'negativeHighlight': insight.negativeHighlight.toJson(),
+    'representativeSamples': insight.representativeSamples
+        .take(2)
+        .map((sample) => _compactPromptText(sample, 80))
+        .toList(),
+  };
+}
+
+Map<String, dynamic> _compactSourceStatusJson(SourceStatus status) {
+  return <String, dynamic>{
+    'id': status.id,
+    'label': status.label,
+    'quality': dataQualityId(status.quality),
+    'message': _compactPromptText(status.message, 120),
+    'details': status.details
+        .take(3)
+        .map((detail) => _compactPromptText(detail, 120))
+        .toList(),
+  };
+}
+
+Map<String, dynamic> _compactDataWarningJson(DataWarning warning) {
+  return <String, dynamic>{
+    'source': warning.source,
+    'message': _compactPromptText(warning.message, 140),
+    'quality': dataQualityId(warning.quality),
+  };
+}

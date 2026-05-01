@@ -1,0 +1,28 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(where dart *)",
+      "Bash(C:\\\\flutter\\\\bin\\\\dart.exe analyze *)",
+      "Bash(cmd.exe //c \"C:\\\\Flutter\\\\bin\\\\dart.exe analyze lib\\\\src\\\\services.dart\")",
+      "Bash(\"C:\\\\Flutter\\\\bin\\\\dart.exe\" analyze *)",
+      "Bash(where pwsh *)",
+      "Bash(where powershell *)",
+      "Bash(pwsh -Command \"Write-Host 'pwsh works'\")",
+      "Bash(flutter --version)",
+      "Bash(cmd.exe /c \"cd /d D:\\\\Project\\\\Fund Assistant\\\\fund_assistant && flutter.bat build apk --release\")",
+      "Bash(flutter build *)",
+      "Bash(cmd.exe /c \"where pwsh\")",
+      "Bash(flutter analyze *)",
+      "Bash(dart analyze *)",
+      "Bash(/c/flutter/bin/dart analyze *)",
+      "Bash(export PATH=\"/c/flutter/bin:$PATH\")",
+      "Bash(cmd //c \"cd /d \\\\\"D:\\\\Project\\\\Fund Assistant\\\\fund_assistant\\\\\" && flutter analyze lib/src/models.dart\")",
+      "Bash(where flutter *)",
+      "Bash(cmd *)",
+      "Bash(bash *)",
+      "Bash(python *)",
+      "Bash(git init *)",
+      "Bash(git add *)"
+    ]
+  }
+}
