@@ -147,7 +147,7 @@ class OpenAiCompatibleLlmService {
           <String, String>{
             'role': 'system',
             'content':
-                '你是主线基金规则结果解读器。只能基于输入的基金净值规则、回测摘要和交易记录解释，不要补充外部行情、新闻、估值或收益承诺。若规则结论互相冲突，请给出一个更适合小白理解的最终结论，并说明冲突来自哪里。',
+                '你是主线基金规则结果解读器。只能基于输入的规则结论、市场状态、持仓同步性、回测摘要和交易记录解释，不要补充材料外行情、新闻、估值或收益承诺。AI 只负责把规则结果翻成小白能懂的话，不重新计算规则。',
           },
           <String, String>{
             'role': 'user',
@@ -295,14 +295,15 @@ $payload
     MainlineFundSignalSnapshot snapshot,
   ) {
     final summary = snapshot.hasFullSignal
-        ? '${snapshot.name} 当前规则结论为${snapshot.conclusion}。这只是基于历史净值的本地规则回放，不代表真实买卖建议。'
+        ? '${snapshot.name} 当前规则结论为${snapshot.conclusion}，市场状态为${mainlineMarketStateLabel(snapshot.marketState)}。这只是基于历史净值和现有市场快照的本地规则回放，不代表真实买卖建议。'
         : '${snapshot.name} 当前只有 ${snapshot.navPointCount} 个净值点，样本还不够完整，先看基础走势和风险状态更稳妥。';
     return MainlineAiInterpretation(
       headline: '规则解读：${snapshot.conclusion}',
       summary: summary,
       conclusion: snapshot.conclusion,
       bullets: <String>[
-        '当前信号：${mainlineSignalStatusLabel(snapshot.status)}',
+        '市场状态：${mainlineMarketStateLabel(snapshot.marketState)}',
+        '规则信号：${mainlineSignalStatusLabel(snapshot.status)}',
         '风险状态：${snapshot.riskLabel}',
         '样本等级：${mainlineDataCapabilityLabel(snapshot.capability)}',
       ],
@@ -334,9 +335,9 @@ JSON 顶层字段固定为：
 }
 
 硬性要求：
-1. 只能引用输入中出现的净值、信号、回测、模拟交易，不要补外部行情、新闻或估值。
-2. 用小白能懂的话解释“左侧/右侧”和“策略表现”，不要堆术语。
-3. conclusion 要能覆盖规则冲突，页面会以 AI conclusion 为主。
+1. 只能引用输入中出现的净值、市场状态、持仓同步、回测、模拟交易，不要补外部行情、新闻或估值。
+2. 用小白能懂的话解释“高位强势/真过热/左侧/右侧”和“策略表现”，不要堆术语。
+3. conclusion 要优先表达输入里的市场状态，不要把“高位强势”重写成“趋势已经坏掉”。
 4. 不输出确定性收益承诺，不写“建议买入/卖出”。
 5. 每个数组最多4条，每条少于60个中文字符。
 

@@ -1,12 +1,18 @@
 part of '../services.dart';
 
 class MainlineSignalService {
-  MainlineFundSignalSnapshot buildSnapshot(FundSnapshot snapshot) {
-    return buildSnapshotFromHistory(snapshot);
+  MainlineFundSignalSnapshot buildSnapshot(
+    FundSnapshot snapshot, {
+    MainlineMarketInput? market,
+  }) {
+    return buildSnapshotFromHistory(snapshot, market: market);
   }
 
   @visibleForTesting
-  MainlineFundSignalSnapshot buildSnapshotFromHistory(FundSnapshot snapshot) {
+  MainlineFundSignalSnapshot buildSnapshotFromHistory(
+    FundSnapshot snapshot, {
+    MainlineMarketInput? market,
+  }) {
     final history = _sortedHistory(snapshot.navHistory);
     final latestPoint = history.isEmpty ? null : history.last;
     final latestNav = snapshot.latestNav ?? latestPoint?.unitNav;
@@ -22,6 +28,7 @@ class MainlineSignalService {
         fundType: snapshot.type,
         capability: MainlineDataCapability.basicOnly,
         status: MainlineSignalStatus.insufficient,
+        marketState: MainlineMarketState.insufficient,
         conclusion: '数据不足，先仅展示基础净值。',
         rationale: '当前净值历史不足，无法计算完整的分位、动量和回测。',
         navPointCount: history.length,
@@ -29,6 +36,12 @@ class MainlineSignalService {
         latestNavDate: latestNavDate,
         latestChangePct: latestChangePct,
         riskLabel: '数据不足',
+        marketContext: _buildMarketContext(
+          metrics: null,
+          marketState: MainlineMarketState.insufficient,
+          latestNavDate: latestNavDate,
+          market: market,
+        ),
         signalCards: const <MainlineSignalCard>[],
         backtests: const <MainlineBacktestSummary>[],
         trades: const <MainlineTradeRecord>[],
@@ -37,10 +50,26 @@ class MainlineSignalService {
     }
 
     final metrics = _buildMetrics(history, latestNav);
-    final status = _resolveStatus(metrics: metrics, capability: capability);
+    final marketState = _resolveMarketState(
+      metrics: metrics,
+      capability: capability,
+      market: market,
+    );
+    final status = _resolveStatus(
+      metrics: metrics,
+      capability: capability,
+      marketState: marketState,
+    );
+    final marketContext = _buildMarketContext(
+      metrics: metrics,
+      marketState: marketState,
+      latestNavDate: latestNavDate,
+      market: market,
+    );
     final signalCards = _buildSignalCards(
       metrics,
       status,
+      marketState,
       latestChangePct,
       capability,
     );
@@ -56,8 +85,9 @@ class MainlineSignalService {
       fundType: snapshot.type,
       capability: capability,
       status: status,
-      conclusion: _conclusionForStatus(status, capability),
-      rationale: _rationaleForStatus(metrics, status),
+      marketState: marketState,
+      conclusion: _conclusionForState(marketState, status, capability),
+      rationale: _rationaleForStatus(metrics, status, marketState, marketContext),
       navPointCount: history.length,
       latestNav: latestNav,
       latestNavDate: latestNavDate,
@@ -69,7 +99,8 @@ class MainlineSignalService {
       drawdown120: metrics.drawdown120,
       ma20: metrics.ma20,
       ma60: metrics.ma60,
-      riskLabel: _riskLabel(metrics, status),
+      riskLabel: _riskLabel(metrics, status, marketState),
+      marketContext: marketContext,
       signalCards: signalCards,
       backtests: backtests,
       trades: trades,
@@ -138,10 +169,9 @@ class MainlineSignalService {
     final overheatedSignal = (percentile250 ?? 0) > 82 || (momentum20 ?? 0) > 12;
     final startingSignal = goldenCross || ((momentum20 ?? 0) > 5 && (momentum60 ?? 0) > 0);
     final safeSignal = (percentile250 ?? 100) < 35 && (drawdown120 ?? 0) < 18;
-    final holdingSignal = _hasRecentStart(history) &&
-        !overheatedSignal &&
-        !oversoldSignal &&
-        !(ma20 != null && ma60 != null && ma20 < ma60);
+    final trendBroken = ma20 != null && ma60 != null && ma20 < ma60;
+    final holdingSignal =
+        _hasRecentStart(history) && !oversoldSignal && !trendBroken;
 
     return _MainlineMetrics(
       latestNav: latestNav,
@@ -164,6 +194,7 @@ class MainlineSignalService {
   MainlineSignalStatus _resolveStatus({
     required _MainlineMetrics metrics,
     required MainlineDataCapability capability,
+    required MainlineMarketState marketState,
   }) {
     if (capability == MainlineDataCapability.basicOnly) {
       return MainlineSignalStatus.insufficient;
@@ -171,7 +202,7 @@ class MainlineSignalService {
     if (metrics.oversoldSignal) {
       return MainlineSignalStatus.oversold;
     }
-    if (metrics.overheatedSignal) {
+    if (marketState == MainlineMarketState.trueOverheated) {
       return MainlineSignalStatus.overheated;
     }
     if (metrics.holdingSignal) {
@@ -186,9 +217,54 @@ class MainlineSignalService {
     return MainlineSignalStatus.watch;
   }
 
+  MainlineMarketState _resolveMarketState({
+    required _MainlineMetrics metrics,
+    required MainlineDataCapability capability,
+    MainlineMarketInput? market,
+  }) {
+    if (capability == MainlineDataCapability.basicOnly) {
+      return MainlineMarketState.insufficient;
+    }
+    if (capability != MainlineDataCapability.full) {
+      if (metrics.startingSignal) {
+        return MainlineMarketState.trendStarting;
+      }
+      if (metrics.safeSignal || metrics.oversoldSignal) {
+        return MainlineMarketState.lowRepair;
+      }
+      return MainlineMarketState.watch;
+    }
+
+    final trendUp = _isTrendUp(metrics);
+    final trendBroken = _isTrendBroken(metrics);
+    final marketStrong = _isMarketContextStrong(market);
+    final holdingSyncStrong = _holdingSyncScore(market) >= 55;
+    final strongContext = marketStrong || holdingSyncStrong;
+    if (metrics.oversoldSignal) {
+      return MainlineMarketState.lowRepair;
+    }
+    if (metrics.overheatedSignal) {
+      if (trendBroken || (!trendUp && !strongContext)) {
+        return MainlineMarketState.trueOverheated;
+      }
+      return MainlineMarketState.highPositionStrong;
+    }
+    if (metrics.holdingSignal) {
+      return MainlineMarketState.trendHolding;
+    }
+    if (metrics.startingSignal) {
+      return MainlineMarketState.trendStarting;
+    }
+    if (metrics.safeSignal) {
+      return MainlineMarketState.lowRepair;
+    }
+    return MainlineMarketState.watch;
+  }
+
   List<MainlineSignalCard> _buildSignalCards(
     _MainlineMetrics metrics,
     MainlineSignalStatus status,
+    MainlineMarketState marketState,
     double? latestChangePct,
     MainlineDataCapability capability,
   ) {
@@ -235,9 +311,9 @@ class MainlineSignalService {
     return <MainlineSignalCard>[
       MainlineSignalCard(
         label: '主线基因',
-        title: mainlineSignalStatusLabel(status),
-        caption: _statusCaption(status),
-        tone: _toneForStatus(status),
+        title: mainlineMarketStateLabel(marketState),
+        caption: _marketStateCaption(marketState),
+        tone: _toneForMarketState(marketState),
         score: metrics.percentile250,
       ),
       MainlineSignalCard(
@@ -276,7 +352,9 @@ class MainlineSignalService {
         title: metrics.oversoldSignal
             ? '超跌'
             : metrics.overheatedSignal
-            ? '过热'
+            ? marketState == MainlineMarketState.trueOverheated
+                  ? '真过热'
+                  : '高位'
             : metrics.safeSignal
             ? '低位/安全'
             : '观察',
@@ -286,7 +364,9 @@ class MainlineSignalService {
         tone: metrics.oversoldSignal
             ? 'danger'
             : metrics.overheatedSignal
-            ? 'warning'
+            ? marketState == MainlineMarketState.trueOverheated
+                  ? 'danger'
+                  : 'warning'
             : metrics.safeSignal
             ? 'positive'
             : 'calm',
@@ -295,26 +375,27 @@ class MainlineSignalService {
     ];
   }
 
-  String _statusCaption(MainlineSignalStatus status) {
-    switch (status) {
-      case MainlineSignalStatus.oversold:
-        return '回撤和短线跌幅都进入防守区';
-      case MainlineSignalStatus.overheated:
-        return '分位或短线涨幅已偏高';
-      case MainlineSignalStatus.holding:
-        return '已进入启动后的持有区';
-      case MainlineSignalStatus.starting:
-        return '均线或动量重新转强';
-      case MainlineSignalStatus.safe:
-        return '分位低且回撤温和';
-      case MainlineSignalStatus.watch:
+  String _marketStateCaption(MainlineMarketState state) {
+    switch (state) {
+      case MainlineMarketState.highPositionStrong:
+        return '位置很高但趋势仍未走坏';
+      case MainlineMarketState.trueOverheated:
+        return '位置高且趋势开始降温';
+      case MainlineMarketState.trendStarting:
+        return '趋势刚刚重新转强';
+      case MainlineMarketState.trendHolding:
+        return '启动后仍在持有观察区';
+      case MainlineMarketState.lowRepair:
+        return '回撤后进入修复观察区';
+      case MainlineMarketState.watch:
         return '暂未形成明确方向';
-      case MainlineSignalStatus.insufficient:
+      case MainlineMarketState.insufficient:
         return '样本不足，先看基础净值';
     }
   }
 
-  String _conclusionForStatus(
+  String _conclusionForState(
+    MainlineMarketState marketState,
     MainlineSignalStatus status,
     MainlineDataCapability capability,
   ) {
@@ -327,25 +408,30 @@ class MainlineSignalService {
     if (capability == MainlineDataCapability.partialSignal) {
       return '样本不足，已可参考回撤和部分信号。';
     }
-    switch (status) {
-      case MainlineSignalStatus.oversold:
-        return '当前处于超跌区，适合防守观察，左侧策略可等待确认。';
-      case MainlineSignalStatus.overheated:
-        return '当前已偏热，右侧策略宜减仓，避免追高。';
-      case MainlineSignalStatus.holding:
-        return '当前仍处于持有区，趋势未破坏，可继续跟踪。';
-      case MainlineSignalStatus.starting:
-        return '当前出现启动迹象，可小仓验证趋势。';
-      case MainlineSignalStatus.safe:
-        return '当前位于低位安全区，适合等待或分批观察。';
-      case MainlineSignalStatus.watch:
+    switch (marketState) {
+      case MainlineMarketState.highPositionStrong:
+        return '高位强势，右侧不追。';
+      case MainlineMarketState.trueOverheated:
+        return '真过热，先收缩风险。';
+      case MainlineMarketState.trendStarting:
+        return '趋势启动，可小仓验证趋势。';
+      case MainlineMarketState.trendHolding:
+        return '趋势持有，跟踪风控不追高。';
+      case MainlineMarketState.lowRepair:
+        return '低位修复，等待确认。';
+      case MainlineMarketState.watch:
         return '当前信号中性，暂以观察为主。';
-      case MainlineSignalStatus.insufficient:
+      case MainlineMarketState.insufficient:
         return '数据不足，先仅展示基础净值。';
     }
   }
 
-  String _rationaleForStatus(_MainlineMetrics metrics, MainlineSignalStatus status) {
+  String _rationaleForStatus(
+    _MainlineMetrics metrics,
+    MainlineSignalStatus status,
+    MainlineMarketState marketState,
+    MainlineMarketContext marketContext,
+  ) {
     final parts = <String>[];
     if (metrics.percentile250 != null) {
       parts.add('250日分位 ${_signedNumber(metrics.percentile250)}');
@@ -362,15 +448,21 @@ class MainlineSignalService {
     if (metrics.ma20 != null && metrics.ma60 != null) {
       parts.add('MA20 ${_signedNumber(metrics.ma20)} / MA60 ${_signedNumber(metrics.ma60)}');
     }
+    if (marketContext.summary.trim().isNotEmpty) {
+      parts.add(marketContext.summary);
+    }
     final suffix = parts.isEmpty ? '' : '，${parts.join('，')}';
-    return '${mainlineSignalStatusLabel(status)}信号已按预设优先级裁决$suffix。';
+    return '${mainlineMarketStateLabel(marketState)}已按趋势状态与交易动作分层裁决，规则信号为${mainlineSignalStatusLabel(status)}$suffix。';
   }
 
-  String _riskLabel(_MainlineMetrics metrics, MainlineSignalStatus status) {
+  String _riskLabel(_MainlineMetrics metrics, MainlineSignalStatus status, MainlineMarketState marketState) {
     if (status == MainlineSignalStatus.oversold) {
       return '偏高';
     }
-    if (status == MainlineSignalStatus.overheated) {
+    if (marketState == MainlineMarketState.trueOverheated) {
+      return '过热';
+    }
+    if (marketState == MainlineMarketState.highPositionStrong || metrics.overheatedSignal) {
       return '偏热';
     }
     if (metrics.drawdown120 != null && metrics.drawdown120! > 18) {
@@ -382,7 +474,236 @@ class MainlineSignalService {
     return '中等';
   }
 
+  MainlineMarketContext _buildMarketContext({
+    required _MainlineMetrics? metrics,
+    required MainlineMarketState marketState,
+    required String? latestNavDate,
+    MainlineMarketInput? market,
+  }) {
+    final sector = market?.sectorSnapshot;
+    final holdingScore = _holdingSyncScore(market);
+    final overlapCount = _overlapCount(market);
+    final holdingCount = market?.holdingFocusStocks.length ?? 0;
+    final leaderCount = market?.sectorLeaderStocks.length ?? 0;
+    final marketDate = _marketDateLabel(market);
+    final fundDate = latestNavDate?.trim().isNotEmpty == true
+        ? latestNavDate!.trim()
+        : '未知';
+    final stale = _isMarketDateStale(
+      fundDate: latestNavDate,
+      marketDate: marketDate,
+      marketUpdatedAt: market?.marketUpdatedAt,
+    );
+    final holdingSyncLabel = holdingScore >= 70
+        ? '高同步'
+        : holdingScore >= 45
+        ? '有同步'
+        : holdingScore > 0
+        ? '弱同步'
+        : '未确认';
+    final holdingSyncSummary = overlapCount > 0
+        ? '持仓代表股与板块龙头重合 $overlapCount 只，$holdingSyncLabel。'
+        : holdingCount > 0 && leaderCount > 0
+        ? '持仓代表股与板块龙头暂未明显重合。'
+        : '持仓代表股或板块龙头数据不足。';
+    final sectorLine = sector == null
+        ? '板块行情暂未刷新'
+        : '${sector.name}${_signedNumber(sector.changePct)}%，龙头${sector.leadingStockName?.trim().isNotEmpty == true ? sector.leadingStockName!.trim() : '未确认'}${_signedNumber(sector.leadingStockChangePct)}%。';
+    final trendLine = switch (marketState) {
+      MainlineMarketState.highPositionStrong => '净值处在高位，趋势和市场语境仍偏强。',
+      MainlineMarketState.trueOverheated => '净值处在高位，趋势或市场语境已经降温。',
+      MainlineMarketState.trendStarting => '趋势开始转强，仍需市场继续确认。',
+      MainlineMarketState.trendHolding => '趋势仍在，短线热度只影响交易动作。',
+      MainlineMarketState.lowRepair => '处在修复观察区，先看企稳强度。',
+      MainlineMarketState.watch => '暂无足够共振，先观察。',
+      MainlineMarketState.insufficient => '净值样本不足，市场语境只作参考。',
+    };
+    final overheatHint =
+        metrics?.overheatedSignal == true &&
+            marketState == MainlineMarketState.highPositionStrong
+        ? '短线偏热不等于趋势坏掉。'
+        : '';
+    final summary = <String>[
+      trendLine,
+      sectorLine,
+      holdingSyncSummary,
+      if (stale) '净值日期和市场日期不同步，请注意数据滞后。',
+      if (overheatHint.isNotEmpty) overheatHint,
+    ].join(' ');
+    return MainlineMarketContext(
+      summary: summary,
+      fundSnapshotDateLabel: fundDate,
+      marketSnapshotDateLabel: marketDate,
+      sectorName: sector?.name ?? '',
+      sectorChangePct: sector?.changePct,
+      sectorLeaderName: sector?.leadingStockName ?? '',
+      sectorLeaderChangePct: sector?.leadingStockChangePct,
+      holdingSyncLabel: holdingSyncLabel,
+      holdingSyncSummary: holdingSyncSummary,
+      holdingSyncScore: holdingScore,
+      overlapCount: overlapCount,
+      holdingFocusCount: holdingCount,
+      sectorLeaderCount: leaderCount,
+      marketStale: stale,
+    );
+  }
+
+  bool _isTrendUp(_MainlineMetrics metrics) {
+    final maUp = metrics.ma20 != null &&
+        metrics.ma60 != null &&
+        metrics.ma20! >= metrics.ma60!;
+    final momentumUp = (metrics.momentum20 ?? 0) > 0 ||
+        (metrics.momentum60 ?? 0) > 0;
+    return maUp && momentumUp;
+  }
+
+  bool _isTrendBroken(_MainlineMetrics metrics) {
+    final maBroken = metrics.ma20 != null &&
+        metrics.ma60 != null &&
+        metrics.ma20! < metrics.ma60!;
+    final shortCooling = (metrics.fiveDayReturn ?? 0) < -4;
+    final mediumCooling = (metrics.momentum20 ?? 0) < -3;
+    return maBroken || shortCooling || mediumCooling;
+  }
+
+  bool _isMarketContextStrong(MainlineMarketInput? market) {
+    final sector = market?.sectorSnapshot;
+    if (sector == null) {
+      return false;
+    }
+    final sectorStrong = (sector.changePct ?? 0) > 0;
+    final leaderStrong = (sector.leadingStockChangePct ?? 0) > 0;
+    final breadthOk = (sector.upCount ?? 0) >= (sector.downCount ?? 0);
+    return sectorStrong || leaderStrong || breadthOk;
+  }
+
+  double _holdingSyncScore(MainlineMarketInput? market) {
+    if (market == null) {
+      return 0;
+    }
+    final holdingCodes = market.holdingFocusStocks
+        .map((stock) => stock.code.trim())
+        .where((code) => code.isNotEmpty)
+        .toSet();
+    final leaderCodes = market.sectorLeaderStocks
+        .map((stock) => stock.code.trim())
+        .where((code) => code.isNotEmpty)
+        .toSet();
+    final overlap = holdingCodes.intersection(leaderCodes).length;
+    var score = 0.0;
+    if (holdingCodes.isNotEmpty) {
+      score += (overlap / holdingCodes.length).clamp(0, 1) * 60;
+    }
+    final quoteCodes = market.holdingQuotes
+        .where((quote) => (quote.changePct ?? 0) > 0)
+        .map((quote) => quote.code.trim())
+        .where((code) => code.isNotEmpty)
+        .toSet();
+    if (holdingCodes.isNotEmpty) {
+      score += (quoteCodes.intersection(holdingCodes).length / holdingCodes.length)
+          .clamp(0, 1) *
+          30;
+    }
+    if (_isMarketContextStrong(market)) {
+      score += 10;
+    }
+    return score.clamp(0, 100);
+  }
+
+  int _overlapCount(MainlineMarketInput? market) {
+    if (market == null) {
+      return 0;
+    }
+    final holdingCodes = market.holdingFocusStocks
+        .map((stock) => stock.code.trim())
+        .where((code) => code.isNotEmpty)
+        .toSet();
+    final leaderCodes = market.sectorLeaderStocks
+        .map((stock) => stock.code.trim())
+        .where((code) => code.isNotEmpty)
+        .toSet();
+    return holdingCodes.intersection(leaderCodes).length;
+  }
+
+  String _marketDateLabel(MainlineMarketInput? market) {
+    final sectorQuoteTime = market?.sectorSnapshot?.quoteTime?.trim() ?? '';
+    if (sectorQuoteTime.isNotEmpty) {
+      return _quoteTimeLabel(sectorQuoteTime);
+    }
+    final quoteTime = market?.holdingQuotes
+            .map((quote) => quote.quoteTime?.trim() ?? '')
+            .firstWhere((value) => value.isNotEmpty, orElse: () => '') ??
+        '';
+    if (quoteTime.isNotEmpty) {
+      return _quoteTimeLabel(quoteTime);
+    }
+    final updatedAt = market?.marketUpdatedAt;
+    if (updatedAt != null) {
+      return formatCnDate(updatedAt.toLocal());
+    }
+    return '未刷新';
+  }
+
+  String _quoteTimeLabel(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return '未刷新';
+    }
+    if (trimmed.length >= 8 && RegExp(r'^\d{8}').hasMatch(trimmed)) {
+      return '${trimmed.substring(0, 4)}-${trimmed.substring(4, 6)}-${trimmed.substring(6, 8)}';
+    }
+    final epoch = int.tryParse(trimmed);
+    if (epoch != null && trimmed.length >= 10) {
+      return formatCnDate(
+        DateTime.fromMillisecondsSinceEpoch(epoch * 1000).toLocal(),
+      );
+    }
+    if (trimmed.length >= 10 && RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(trimmed)) {
+      return trimmed.substring(0, 10);
+    }
+    return trimmed;
+  }
+
+  bool _isMarketDateStale({
+    required String? fundDate,
+    required String marketDate,
+    required DateTime? marketUpdatedAt,
+  }) {
+    final fund = DateTime.tryParse(fundDate ?? '');
+    final market = DateTime.tryParse(marketDate);
+    if (fund == null) {
+      return false;
+    }
+    if (market != null) {
+      return fund.difference(market).inDays.abs() >= 1;
+    }
+    if (marketUpdatedAt != null) {
+      final local = DateTime(
+        marketUpdatedAt.toLocal().year,
+        marketUpdatedAt.toLocal().month,
+        marketUpdatedAt.toLocal().day,
+      );
+      return fund.difference(local).inDays.abs() >= 1;
+    }
+    return false;
+  }
+
   String _candidateSignal(MainlineFundSignalSnapshot snapshot) {
+    switch (snapshot.marketState) {
+      case MainlineMarketState.highPositionStrong:
+        return '高位强势，不追高';
+      case MainlineMarketState.trueOverheated:
+        return '真过热，先防守';
+      case MainlineMarketState.trendHolding:
+        return '趋势仍在持有区';
+      case MainlineMarketState.trendStarting:
+        return '趋势重新启动';
+      case MainlineMarketState.lowRepair:
+        return '低位修复观察';
+      case MainlineMarketState.watch:
+      case MainlineMarketState.insufficient:
+        break;
+    }
     switch (snapshot.status) {
       case MainlineSignalStatus.oversold:
         return '超跌等待确认';
@@ -400,36 +721,37 @@ class MainlineSignalService {
     }
   }
 
-  String _candidateTag(MainlineSignalStatus status) {
-    switch (status) {
-      case MainlineSignalStatus.oversold:
-        return '超跌';
-      case MainlineSignalStatus.overheated:
-        return '过热';
-      case MainlineSignalStatus.holding:
-      case MainlineSignalStatus.starting:
+  String _candidateTagForSnapshot(MainlineFundSignalSnapshot snapshot) {
+    switch (snapshot.marketState) {
+      case MainlineMarketState.highPositionStrong:
+        return '高位强势';
+      case MainlineMarketState.trueOverheated:
+        return '真过热';
+      case MainlineMarketState.trendStarting:
         return '启动';
-      case MainlineSignalStatus.safe:
-        return '安全';
-      case MainlineSignalStatus.watch:
+      case MainlineMarketState.trendHolding:
+        return '持有';
+      case MainlineMarketState.lowRepair:
+        return '修复';
+      case MainlineMarketState.watch:
         return '观察';
-      case MainlineSignalStatus.insufficient:
+      case MainlineMarketState.insufficient:
         return '不足';
     }
   }
 
-  String _toneForStatus(MainlineSignalStatus status) {
-    switch (status) {
-      case MainlineSignalStatus.oversold:
-        return 'danger';
-      case MainlineSignalStatus.overheated:
+  String _toneForMarketState(MainlineMarketState state) {
+    switch (state) {
+      case MainlineMarketState.highPositionStrong:
         return 'warning';
-      case MainlineSignalStatus.holding:
-      case MainlineSignalStatus.starting:
-      case MainlineSignalStatus.safe:
+      case MainlineMarketState.trueOverheated:
+        return 'danger';
+      case MainlineMarketState.trendStarting:
+      case MainlineMarketState.trendHolding:
+      case MainlineMarketState.lowRepair:
         return 'positive';
-      case MainlineSignalStatus.watch:
-      case MainlineSignalStatus.insufficient:
+      case MainlineMarketState.watch:
+      case MainlineMarketState.insufficient:
         return 'calm';
     }
   }
@@ -465,11 +787,11 @@ class MainlineSignalService {
     return MainlineCandidateFund(
       code: snapshot.code,
       name: snapshot.name,
-      tag: _candidateTag(snapshot.status),
+      tag: _candidateTagForSnapshot(snapshot),
       signal: _candidateSignal(snapshot),
       score: score,
       changePct: snapshot.latestChangePct,
-      tone: _toneForStatus(snapshot.status),
+      tone: _toneForMarketState(snapshot.marketState),
     );
   }
 
@@ -610,6 +932,7 @@ class MainlineSignalService {
     }
 
     final completed = records.where((record) => !record.open).toList();
+    final openTrades = records.where((record) => record.open).length;
     final wins = completed.where((record) => record.returnPct > 0).length;
     final avgReturn = completed.isEmpty
         ? 0.0
@@ -620,18 +943,14 @@ class MainlineSignalService {
         : (completed.map((record) => record.holdingDays).reduce((a, b) => a + b) /
                 completed.length)
             .round();
-    var maxDrawdown = 0.0;
-    for (final record in completed) {
-      if (record.returnPct < maxDrawdown) {
-        maxDrawdown = record.returnPct;
-      }
-    }
+    final maxDrawdown = _equityCurveMaxDrawdown(records);
     return MainlineBacktestSummary(
       name: strategyName,
       stance: stance,
       trades: records.length,
+      openTrades: openTrades,
       wins: wins,
-      winRate: records.isEmpty ? 0 : wins * 100 / records.length,
+      winRate: completed.isEmpty ? 0 : wins * 100 / completed.length,
       avgReturn: avgReturn,
       maxDrawdown: maxDrawdown,
       avgHoldingDays: avgHoldingDays,
@@ -642,6 +961,29 @@ class MainlineSignalService {
           : 'warning',
       records: records,
     );
+  }
+
+  double _equityCurveMaxDrawdown(List<MainlineTradeRecord> records) {
+    if (records.isEmpty) {
+      return 0;
+    }
+    var equity = 1.0;
+    var peak = 1.0;
+    var worst = 0.0;
+    for (final record in records) {
+      equity *= 1 + record.returnPct / 100;
+      if (equity > peak) {
+        peak = equity;
+      }
+      if (peak <= 0) {
+        continue;
+      }
+      final drawdown = (equity / peak - 1) * 100;
+      if (drawdown < worst) {
+        worst = drawdown;
+      }
+    }
+    return worst;
   }
 
   MainlineTradeRecord _tradeFromState({

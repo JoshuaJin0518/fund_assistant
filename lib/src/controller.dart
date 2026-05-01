@@ -699,13 +699,16 @@ class AppController extends ChangeNotifier {
   void _rebuildMainlineState() {
     final selectedCode = _resolveMainlineSelectedCode(mainlineSelectedFundCode);
     mainlineSelectedFundCode = selectedCode;
+    final marketInput = _mainlineMarketInput();
     final snapshots = <MainlineFundSignalSnapshot>[];
     for (final fund in trackedFunds) {
       final snapshot = fundSnapshots[fund.code];
       if (snapshot == null) {
         continue;
       }
-      snapshots.add(mainlineSignalService.buildSnapshot(snapshot));
+      snapshots.add(
+        mainlineSignalService.buildSnapshot(snapshot, market: marketInput),
+      );
     }
     mainlineCandidates = mainlineSignalService.buildCandidates(snapshots);
     if (selectedCode == null) {
@@ -721,7 +724,18 @@ class AppController extends ChangeNotifier {
     final baseSnapshot = fundSnapshots[selectedCode];
     mainlineSignalSnapshot = baseSnapshot == null
         ? null
-        : mainlineSignalService.buildSnapshot(baseSnapshot);
+        : mainlineSignalService.buildSnapshot(baseSnapshot, market: marketInput);
+  }
+
+  MainlineMarketInput _mainlineMarketInput() {
+    return MainlineMarketInput(
+      sectorSnapshot: latestSectorSnapshot,
+      marketUpdatedAtIso: lastStockRefreshAt?.toIso8601String() ?? '',
+      fundUpdatedAtIso: lastFundRefreshAt?.toIso8601String() ?? '',
+      holdingQuotes: holdingQuotes.isNotEmpty ? holdingQuotes : latestQuotes,
+      holdingFocusStocks: holdingFocusStocks,
+      sectorLeaderStocks: sectorLeaderStocks,
+    );
   }
 
   void _resetMainlineAiInterpretation() {
@@ -795,6 +809,12 @@ class AppController extends ChangeNotifier {
       await store.saveTrackedFunds(trackedFunds, sector: sector);
       await store.saveFundSnapshots(fundSnapshots, sector: sector);
       await store.saveMainlineSelectedFundCode(selectedCode, sector: sector);
+      if (latestSectorSnapshot == null && !isRefreshingStocks) {
+        await refreshStockMarketData(silent: true);
+        if (!_isCurrentMainlineRefresh(sector, requestVersion)) {
+          return;
+        }
+      }
       _rebuildMainlineState();
       final snapshotForAi = mainlineSignalSnapshot;
       if (snapshotForAi != null && apiSettings.isReady) {
@@ -1215,6 +1235,7 @@ class AppController extends ChangeNotifier {
         latestSectorSnapshot = sectorSnapshot;
       }
       lastStockRefreshAt = DateTime.now();
+      _rebuildMainlineState();
       stockError = warnings.isEmpty ? null : warnings.join('\n');
     } catch (error) {
       if (_isCurrentStockRefresh(sector, requestVersion)) {

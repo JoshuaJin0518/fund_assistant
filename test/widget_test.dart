@@ -222,6 +222,7 @@ void main() {
         fundType: '混合型',
         capability: MainlineDataCapability.full,
         status: MainlineSignalStatus.starting,
+        marketState: MainlineMarketState.highPositionStrong,
         conclusion: '趋势启动，可继续观察右侧跟随。',
         rationale: '历史净值与均线已经重新转强，右侧策略比左侧更容易读。',
         navPointCount: 260,
@@ -236,6 +237,16 @@ void main() {
         ma20: 2.25,
         ma60: 2.11,
         riskLabel: '中等',
+        marketContext: const MainlineMarketContext(
+          summary: 'CPO 概念仍偏强，持仓代表股与板块龙头有同步。',
+          fundSnapshotDateLabel: '2026-04-25',
+          marketSnapshotDateLabel: '2026-04-25',
+          holdingSyncLabel: '高同步',
+          holdingSyncScore: 78,
+          overlapCount: 2,
+          holdingFocusCount: 3,
+          sectorLeaderCount: 4,
+        ),
         signalCards: const <MainlineSignalCard>[
           MainlineSignalCard(
             label: '主线基因',
@@ -340,6 +351,9 @@ void main() {
       expect(find.text('主线因子'), findsWidgets);
       expect(find.text('基金净值'), findsWidgets);
       expect(find.text('AI 解读'), findsWidgets);
+      expect(find.textContaining('净值 2026-04-25'), findsOneWidget);
+      expect(find.textContaining('板块 2026-04-25'), findsOneWidget);
+      expect(find.textContaining('持仓同步 高同步'), findsOneWidget);
       expect(find.text('2026-04-01 至 2026-04-05 · 4天 · 已完成'), findsOneWidget);
       expect(find.text('2026-04-11 至 2026-04-18 · 7天 · 已完成'), findsNothing);
 
@@ -4369,6 +4383,84 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
     expect(snapshot.rationale, contains('超跌'));
   });
 
+  test('MainlineSignalService separates high position strong from true overheat', () {
+    final service = MainlineSignalService();
+    final strongMarket = MainlineMarketInput(
+      sectorSnapshot: const SectorSnapshot(
+        code: 'BK1128',
+        name: 'CPO概念',
+        changePct: 3.2,
+        upCount: 42,
+        downCount: 8,
+        leadingStockName: '中际旭创',
+        leadingStockCode: '300308',
+        leadingStockChangePct: 5.6,
+        quoteTime: '2026-04-30',
+      ),
+      holdingQuotes: const <StockQuote>[
+        StockQuote(code: '300308', name: '中际旭创', changePct: 5.6),
+        StockQuote(code: '002281', name: '天孚通信', changePct: 4.8),
+      ],
+      holdingFocusStocks: const <RepresentativeStock>[
+        RepresentativeStock(
+          code: '300308',
+          name: '中际旭创',
+          marketSymbol: 'sz300308',
+          aggregateWeightPct: 9.43,
+          weightedScore: 90,
+          fundCount: 1,
+          priorityFundCount: 1,
+          reason: '基金高权重持仓',
+          isHoldingFocus: true,
+        ),
+      ],
+      sectorLeaderStocks: const <RepresentativeStock>[
+        RepresentativeStock(
+          code: '300308',
+          name: '中际旭创',
+          marketSymbol: 'sz300308',
+          aggregateWeightPct: 0,
+          weightedScore: 95,
+          fundCount: 0,
+          priorityFundCount: 0,
+          reason: '板块龙头',
+          isSectorLeader: true,
+        ),
+      ],
+    );
+
+    final highPosition = service.buildSnapshotFromHistory(
+      _mainlineFundSnapshot(_highPositionStrongNav()),
+      market: strongMarket,
+    );
+
+    expect(highPosition.marketState, MainlineMarketState.highPositionStrong);
+    expect(highPosition.conclusion, contains('高位强势'));
+    expect(highPosition.conclusion, isNot(contains('趋势已经坏')));
+    expect(highPosition.status, isNot(MainlineSignalStatus.overheated));
+
+    final trueOverheat = service.buildSnapshotFromHistory(
+      _mainlineFundSnapshot(_trueOverheatedNav()),
+      market: const MainlineMarketInput(
+        sectorSnapshot: SectorSnapshot(
+          code: 'BK1128',
+          name: 'CPO概念',
+          changePct: -2.8,
+          upCount: 8,
+          downCount: 42,
+          leadingStockName: '中际旭创',
+          leadingStockCode: '300308',
+          leadingStockChangePct: -6.2,
+          quoteTime: '2026-04-30',
+        ),
+      ),
+    );
+
+    expect(trueOverheat.marketState, MainlineMarketState.trueOverheated);
+    expect(trueOverheat.status, MainlineSignalStatus.overheated);
+    expect(trueOverheat.conclusion, contains('真过热'));
+  });
+
   test('MainlineSignalService backtest uses next nav point', () {
     final service = MainlineSignalService();
     final snapshot = service.buildSnapshotFromHistory(
@@ -6020,6 +6112,35 @@ List<FundNavPoint> _oversoldConflictNav() {
   });
 }
 
+List<FundNavPoint> _highPositionStrongNav() {
+  return List<FundNavPoint>.generate(260, (index) {
+    final date = DateTime(2025, 8, 14).add(Duration(days: index));
+    final nav = index < 210
+        ? 1.0 + index * 0.004
+        : 1.84 + (index - 210) * 0.018;
+    return FundNavPoint(
+      date: _isoDate(date),
+      unitNav: nav,
+      changePct: index == 0 ? 0 : 0.8,
+    );
+  });
+}
+
+List<FundNavPoint> _trueOverheatedNav() {
+  return List<FundNavPoint>.generate(260, (index) {
+    final date = DateTime(2025, 8, 14).add(Duration(days: index));
+    var nav = index < 230 ? 1.0 + index * 0.0048 : 2.10 + (index - 230) * 0.018;
+    if (index >= 254) {
+      nav = 2.65 - (index - 253) * 0.045;
+    }
+    return FundNavPoint(
+      date: _isoDate(date),
+      unitNav: nav,
+      changePct: index == 0 ? 0 : -1.4,
+    );
+  });
+}
+
 String _isoDate(DateTime date) {
   final month = date.month.toString().padLeft(2, '0');
   final day = date.day.toString().padLeft(2, '0');
@@ -6041,5 +6162,6 @@ SectorSnapshot _sampleSectorSnapshot() {
     leadingStockMarket: 0,
     leadingStockChangePct: 10,
     amplitudePct: 4.43,
+    quoteTime: '2026-04-25',
   );
 }

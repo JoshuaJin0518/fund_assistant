@@ -2179,6 +2179,16 @@ enum MainlineSignalStatus {
   insufficient,
 }
 
+enum MainlineMarketState {
+  highPositionStrong,
+  trueOverheated,
+  trendStarting,
+  trendHolding,
+  lowRepair,
+  watch,
+  insufficient,
+}
+
 String mainlineSignalStatusId(MainlineSignalStatus status) {
   switch (status) {
     case MainlineSignalStatus.oversold:
@@ -2234,6 +2244,171 @@ String mainlineSignalStatusLabel(MainlineSignalStatus status) {
       return '观察';
     case MainlineSignalStatus.insufficient:
       return '数据不足';
+  }
+}
+
+String mainlineMarketStateId(MainlineMarketState state) {
+  switch (state) {
+    case MainlineMarketState.highPositionStrong:
+      return 'high_position_strong';
+    case MainlineMarketState.trueOverheated:
+      return 'true_overheated';
+    case MainlineMarketState.trendStarting:
+      return 'trend_starting';
+    case MainlineMarketState.trendHolding:
+      return 'trend_holding';
+    case MainlineMarketState.lowRepair:
+      return 'low_repair';
+    case MainlineMarketState.watch:
+      return 'watch';
+    case MainlineMarketState.insufficient:
+      return 'insufficient';
+  }
+}
+
+MainlineMarketState mainlineMarketStateFromId(String? value) {
+  switch (value) {
+    case 'high_position_strong':
+      return MainlineMarketState.highPositionStrong;
+    case 'true_overheated':
+      return MainlineMarketState.trueOverheated;
+    case 'trend_starting':
+      return MainlineMarketState.trendStarting;
+    case 'trend_holding':
+      return MainlineMarketState.trendHolding;
+    case 'low_repair':
+      return MainlineMarketState.lowRepair;
+    case 'watch':
+      return MainlineMarketState.watch;
+    case 'insufficient':
+    default:
+      return MainlineMarketState.insufficient;
+  }
+}
+
+String mainlineMarketStateLabel(MainlineMarketState state) {
+  switch (state) {
+    case MainlineMarketState.highPositionStrong:
+      return '高位强势';
+    case MainlineMarketState.trueOverheated:
+      return '真过热';
+    case MainlineMarketState.trendStarting:
+      return '趋势启动';
+    case MainlineMarketState.trendHolding:
+      return '趋势持有';
+    case MainlineMarketState.lowRepair:
+      return '低位修复';
+    case MainlineMarketState.watch:
+      return '观察';
+    case MainlineMarketState.insufficient:
+      return '样本不足';
+  }
+}
+
+class MainlineMarketContext {
+  const MainlineMarketContext({
+    this.summary = '',
+    this.fundSnapshotDateLabel = '',
+    this.marketSnapshotDateLabel = '',
+    this.sectorName = '',
+    this.sectorChangePct,
+    this.sectorLeaderName = '',
+    this.sectorLeaderChangePct,
+    this.holdingSyncLabel = '',
+    this.holdingSyncSummary = '',
+    this.holdingSyncScore,
+    this.overlapCount = 0,
+    this.holdingFocusCount = 0,
+    this.sectorLeaderCount = 0,
+    this.marketStale = false,
+  });
+
+  final String summary;
+  final String fundSnapshotDateLabel;
+  final String marketSnapshotDateLabel;
+  final String sectorName;
+  final double? sectorChangePct;
+  final String sectorLeaderName;
+  final double? sectorLeaderChangePct;
+  final String holdingSyncLabel;
+  final String holdingSyncSummary;
+  final double? holdingSyncScore;
+  final int overlapCount;
+  final int holdingFocusCount;
+  final int sectorLeaderCount;
+  final bool marketStale;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'summary': summary,
+      'fundSnapshotDateLabel': fundSnapshotDateLabel,
+      'marketSnapshotDateLabel': marketSnapshotDateLabel,
+      'sectorName': sectorName,
+      'sectorChangePct': sectorChangePct,
+      'sectorLeaderName': sectorLeaderName,
+      'sectorLeaderChangePct': sectorLeaderChangePct,
+      'holdingSyncLabel': holdingSyncLabel,
+      'holdingSyncSummary': holdingSyncSummary,
+      'holdingSyncScore': holdingSyncScore,
+      'overlapCount': overlapCount,
+      'holdingFocusCount': holdingFocusCount,
+      'sectorLeaderCount': sectorLeaderCount,
+      'marketStale': marketStale,
+    };
+  }
+
+  factory MainlineMarketContext.fromJson(Map<String, dynamic> json) {
+    return MainlineMarketContext(
+      summary: json['summary']?.toString() ?? '',
+      fundSnapshotDateLabel: json['fundSnapshotDateLabel']?.toString() ?? '',
+      marketSnapshotDateLabel: json['marketSnapshotDateLabel']?.toString() ?? '',
+      sectorName: json['sectorName']?.toString() ?? '',
+      sectorChangePct: tryParseNum(json['sectorChangePct']),
+      sectorLeaderName: json['sectorLeaderName']?.toString() ?? '',
+      sectorLeaderChangePct: tryParseNum(json['sectorLeaderChangePct']),
+      holdingSyncLabel: json['holdingSyncLabel']?.toString() ?? '',
+      holdingSyncSummary: json['holdingSyncSummary']?.toString() ?? '',
+      holdingSyncScore: tryParseNum(json['holdingSyncScore']),
+      overlapCount: intFromJson(json['overlapCount']),
+      holdingFocusCount: intFromJson(json['holdingFocusCount']),
+      sectorLeaderCount: intFromJson(json['sectorLeaderCount']),
+      marketStale: json['marketStale'] == true,
+    );
+  }
+}
+
+class MainlineMarketInput {
+  const MainlineMarketInput({
+    this.sectorSnapshot,
+    this.marketUpdatedAtIso = '',
+    this.fundUpdatedAtIso = '',
+    this.holdingQuotes = const <StockQuote>[],
+    this.holdingFocusStocks = const <RepresentativeStock>[],
+    this.sectorLeaderStocks = const <RepresentativeStock>[],
+  });
+
+  final SectorSnapshot? sectorSnapshot;
+  final String marketUpdatedAtIso;
+  final String fundUpdatedAtIso;
+  final List<StockQuote> holdingQuotes;
+  final List<RepresentativeStock> holdingFocusStocks;
+  final List<RepresentativeStock> sectorLeaderStocks;
+
+  DateTime? get marketUpdatedAt =>
+      marketUpdatedAtIso.trim().isEmpty ? null : DateTime.tryParse(marketUpdatedAtIso);
+
+  DateTime? get fundUpdatedAt =>
+      fundUpdatedAtIso.trim().isEmpty ? null : DateTime.tryParse(fundUpdatedAtIso);
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'sectorSnapshot': sectorSnapshot?.toJson(),
+      'marketUpdatedAtIso': marketUpdatedAtIso,
+      'fundUpdatedAtIso': fundUpdatedAtIso,
+      'holdingQuotes': holdingQuotes.map((quote) => quote.toJson()).toList(),
+      'holdingFocusStocks': holdingFocusStocks.map((stock) => stock.toJson()).toList(),
+      'sectorLeaderStocks': sectorLeaderStocks.map((stock) => stock.toJson()).toList(),
+    };
   }
 }
 
@@ -2346,6 +2521,7 @@ class MainlineBacktestSummary {
     required this.name,
     required this.stance,
     required this.trades,
+    this.openTrades = 0,
     required this.wins,
     required this.winRate,
     required this.avgReturn,
@@ -2358,6 +2534,7 @@ class MainlineBacktestSummary {
   final String name;
   final String stance;
   final int trades;
+  final int openTrades;
   final int wins;
   final double winRate;
   final double avgReturn;
@@ -2371,6 +2548,7 @@ class MainlineBacktestSummary {
       'name': name,
       'stance': stance,
       'trades': trades,
+      'openTrades': openTrades,
       'wins': wins,
       'winRate': winRate,
       'avgReturn': avgReturn,
@@ -2386,6 +2564,7 @@ class MainlineBacktestSummary {
       name: json['name']?.toString() ?? '',
       stance: json['stance']?.toString() ?? '',
       trades: intFromJson(json['trades']),
+      openTrades: intFromJson(json['openTrades']),
       wins: intFromJson(json['wins']),
       winRate: tryParseNum(json['winRate']) ?? 0,
       avgReturn: tryParseNum(json['avgReturn']) ?? 0,
@@ -2454,6 +2633,7 @@ class MainlineFundSignalSnapshot {
     required this.fundType,
     required this.capability,
     required this.status,
+    this.marketState = MainlineMarketState.watch,
     required this.conclusion,
     required this.rationale,
     required this.navPointCount,
@@ -2468,6 +2648,7 @@ class MainlineFundSignalSnapshot {
     this.ma20,
     this.ma60,
     this.riskLabel = '未知',
+    this.marketContext = const MainlineMarketContext(),
     this.signalCards = const <MainlineSignalCard>[],
     this.backtests = const <MainlineBacktestSummary>[],
     this.trades = const <MainlineTradeRecord>[],
@@ -2479,6 +2660,7 @@ class MainlineFundSignalSnapshot {
   final String fundType;
   final MainlineDataCapability capability;
   final MainlineSignalStatus status;
+  final MainlineMarketState marketState;
   final String conclusion;
   final String rationale;
   final int navPointCount;
@@ -2493,6 +2675,7 @@ class MainlineFundSignalSnapshot {
   final double? ma20;
   final double? ma60;
   final String riskLabel;
+  final MainlineMarketContext marketContext;
   final List<MainlineSignalCard> signalCards;
   final List<MainlineBacktestSummary> backtests;
   final List<MainlineTradeRecord> trades;
@@ -2507,6 +2690,7 @@ class MainlineFundSignalSnapshot {
       'fundType': fundType,
       'capability': mainlineDataCapabilityId(capability),
       'status': mainlineSignalStatusId(status),
+      'marketState': mainlineMarketStateId(marketState),
       'conclusion': conclusion,
       'rationale': rationale,
       'navPointCount': navPointCount,
@@ -2521,6 +2705,7 @@ class MainlineFundSignalSnapshot {
       'ma20': ma20,
       'ma60': ma60,
       'riskLabel': riskLabel,
+      'marketContext': marketContext.toJson(),
       'signalCards': signalCards.map((card) => card.toJson()).toList(),
       'backtests': backtests.map((summary) => summary.toJson()).toList(),
       'trades': trades.map((record) => record.toJson()).toList(),
@@ -2535,6 +2720,8 @@ class MainlineFundSignalSnapshot {
       fundType: json['fundType']?.toString() ?? '',
       capability: mainlineDataCapabilityFromId(json['capability']?.toString()),
       status: mainlineSignalStatusFromId(json['status']?.toString()),
+      marketState:
+          mainlineMarketStateFromId(json['marketState']?.toString()),
       conclusion: json['conclusion']?.toString() ?? '',
       rationale: json['rationale']?.toString() ?? '',
       navPointCount: intFromJson(json['navPointCount']),
@@ -2549,6 +2736,11 @@ class MainlineFundSignalSnapshot {
       ma20: tryParseNum(json['ma20']),
       ma60: tryParseNum(json['ma60']),
       riskLabel: json['riskLabel']?.toString() ?? '未知',
+      marketContext: json['marketContext'] is Map
+          ? MainlineMarketContext.fromJson(
+              Map<String, dynamic>.from(json['marketContext'] as Map),
+            )
+          : const MainlineMarketContext(),
       signalCards: (json['signalCards'] as List<dynamic>? ?? <dynamic>[])
           .whereType<Map>()
           .map(
@@ -2592,10 +2784,12 @@ class MainlineFundSignalSnapshot {
       },
       'ruleConclusion': <String, dynamic>{
         'status': mainlineSignalStatusLabel(status),
+        'marketState': mainlineMarketStateLabel(marketState),
         'conclusion': conclusion,
         'rationale': rationale,
         'riskLabel': riskLabel,
       },
+      'marketContext': marketContext.toJson(),
       'metrics': <String, dynamic>{
         'latestNav': _compactNumber(latestNav),
         'latestNavDate': latestNavDate,
@@ -2614,6 +2808,7 @@ class MainlineFundSignalSnapshot {
           'name': summary.name,
           'stance': summary.stance,
           'trades': summary.trades,
+          'openTrades': summary.openTrades,
           'wins': summary.wins,
           'winRate': _compactNumber(summary.winRate, 2),
           'avgReturn': _compactNumber(summary.avgReturn, 2),
@@ -3429,6 +3624,7 @@ class SectorSnapshot {
     this.leadingStockMarket,
     this.leadingStockChangePct,
     this.amplitudePct,
+    this.quoteTime,
   });
 
   final String code;
@@ -3444,6 +3640,7 @@ class SectorSnapshot {
   final int? leadingStockMarket;
   final double? leadingStockChangePct;
   final double? amplitudePct;
+  final String? quoteTime;
 
   String get sourceUrl {
     if (code.startsWith('BK')) {
@@ -3467,6 +3664,7 @@ class SectorSnapshot {
       'leadingStockMarket': leadingStockMarket,
       'leadingStockChangePct': leadingStockChangePct,
       'amplitudePct': amplitudePct,
+      'quoteTime': quoteTime,
       'sourceUrl': sourceUrl,
     };
   }

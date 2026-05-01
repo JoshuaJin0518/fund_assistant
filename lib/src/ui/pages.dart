@@ -3681,9 +3681,13 @@ class _MainlineHeroPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = _paletteOf(context);
     final tone = _mainlineToneFromString(
-      snapshot.signalCards.isEmpty ? 'calm' : snapshot.signalCards.first.tone,
+      _mainlineToneForMarketState(snapshot.marketState),
     );
     final toneColor = _mainlineToneColor(context, tone);
+    final contextSummary = snapshot.marketContext.summary.trim();
+    final ruleDetail = contextSummary.isEmpty
+        ? snapshot.rationale
+        : '${snapshot.rationale}\n市场语境：$contextSummary';
     return _AppPanel(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -3751,7 +3755,7 @@ class _MainlineHeroPanel extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               _Badge(
-                text: '${mainlineSignalStatusLabel(snapshot.status)}信号',
+                text: '${mainlineMarketStateLabel(snapshot.marketState)}信号',
                 background: toneColor.withValues(alpha: 0.12),
                 foreground: toneColor,
               ),
@@ -3779,12 +3783,39 @@ class _MainlineHeroPanel extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   interpretation == null
-                      ? snapshot.rationale
-                      : 'AI 优先解读：${interpretation!.summary}\n规则原结论：${snapshot.conclusion}。${snapshot.rationale}',
+                      ? ruleDetail
+                      : 'AI 优先解读：${interpretation!.summary}\n规则原结论：${snapshot.conclusion}。$ruleDetail',
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: palette.accentStrong,
                     height: 1.55,
                   ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    _Badge(
+                      text: '净值 ${snapshot.marketContext.fundSnapshotDateLabel.isEmpty ? snapshot.latestNavDate ?? '未知' : snapshot.marketContext.fundSnapshotDateLabel}',
+                      background: palette.surface,
+                      foreground: palette.accentStrong,
+                    ),
+                    _Badge(
+                      text: '板块 ${snapshot.marketContext.marketSnapshotDateLabel.isEmpty ? '未刷新' : snapshot.marketContext.marketSnapshotDateLabel}',
+                      background: snapshot.marketContext.marketStale
+                          ? palette.warningBg
+                          : palette.surface,
+                      foreground: snapshot.marketContext.marketStale
+                          ? palette.warningText
+                          : palette.accentStrong,
+                    ),
+                    if (snapshot.marketContext.holdingSyncLabel.isNotEmpty)
+                      _Badge(
+                        text: '持仓同步 ${snapshot.marketContext.holdingSyncLabel}',
+                        background: palette.surface,
+                        foreground: palette.textSecondary,
+                      ),
+                  ],
                 ),
               ],
             ),
@@ -4556,6 +4587,7 @@ class _MainlineStrategyCard extends StatelessWidget {
             runSpacing: 8,
             children: <Widget>[
               _MainlineMiniMetric(label: '交易', value: '${strategy.trades}次'),
+              _MainlineMiniMetric(label: '未平', value: '${strategy.openTrades}笔'),
               _MainlineMiniMetric(label: '盈利', value: '${strategy.wins}次'),
               _MainlineMiniMetric(
                 label: '均收',
@@ -4563,7 +4595,7 @@ class _MainlineStrategyCard extends StatelessWidget {
                 color: palette.successText,
               ),
               _MainlineMiniMetric(
-                label: '回撤',
+                label: '最大回撤',
                 value: _signedPercent(strategy.maxDrawdown),
                 color: palette.dangerText,
               ),
@@ -5102,6 +5134,22 @@ _MainlineSignalTone _mainlineToneFromString(String value) {
   }
 }
 
+String _mainlineToneForMarketState(MainlineMarketState state) {
+  switch (state) {
+    case MainlineMarketState.highPositionStrong:
+      return 'warning';
+    case MainlineMarketState.trueOverheated:
+      return 'danger';
+    case MainlineMarketState.trendStarting:
+    case MainlineMarketState.trendHolding:
+    case MainlineMarketState.lowRepair:
+      return 'positive';
+    case MainlineMarketState.watch:
+    case MainlineMarketState.insufficient:
+      return 'calm';
+  }
+}
+
 class _MainlineHelpItem {
   const _MainlineHelpItem(this.label, this.description);
 
@@ -5143,6 +5191,7 @@ _MainlineStrategy _mainlineStrategyFromSummary(
     name: summary.name,
     stance: summary.stance,
     trades: summary.trades,
+    openTrades: summary.openTrades,
     wins: summary.wins,
     winRate: summary.winRate,
     avgReturn: summary.avgReturn,
@@ -5214,6 +5263,7 @@ class _MainlineStrategy {
     required this.name,
     required this.stance,
     required this.trades,
+    required this.openTrades,
     required this.wins,
     required this.winRate,
     required this.avgReturn,
@@ -5225,6 +5275,7 @@ class _MainlineStrategy {
   final String name;
   final String stance;
   final int trades;
+  final int openTrades;
   final int wins;
   final double winRate;
   final double avgReturn;

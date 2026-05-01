@@ -62,6 +62,7 @@ class CpoMarketService {
       leadingStockMarket: _parseNullableInt(quoteData['f447']),
       leadingStockChangePct: tryParseNum(quoteData['f444']),
       amplitudePct: tryParseNum(quoteData['f171']),
+      quoteTime: quoteData['f86']?.toString(),
     );
   }
 
@@ -133,6 +134,7 @@ class CpoMarketService {
       leadingStockMarket: _marketForStockCode(leader.code),
       leadingStockChangePct: leader.changePct,
       amplitudePct: null,
+      quoteTime: indexQuote.quoteTime,
     );
   }
 
@@ -227,6 +229,7 @@ class CpoMarketService {
       leadingStockCode: leader?['f12']?.toString(),
       leadingStockMarket: _marketForStockCode(leader?['f12']?.toString()),
       leadingStockChangePct: leader == null ? null : tryParseNum(leader['f3']),
+      quoteTime: leader?['f124']?.toString(),
     );
   }
 
@@ -297,7 +300,7 @@ class CpoMarketService {
       'fltt': '2',
       'invt': '2',
       'secid': '90.$boardCode',
-      'fields': 'f57,f58,f43,f48,f169,f170,f171,f113,f114,f444,f445,f446,f447',
+      'fields': 'f57,f58,f43,f48,f169,f170,f171,f113,f114,f444,f445,f446,f447,f86',
       'ut': _eastMoneyUt,
     };
     return <Uri>[
