@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -369,6 +370,79 @@ void main() {
       expect(find.text('2026-04-20 至 至今 · 5天 · 持仓中'), findsOneWidget);
     },
   );
+
+  testWidgets('mainline latest change uses red up and green down', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(900, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final controller = _buildController()
+      ..mainlineSignalSnapshot = const MainlineFundSignalSnapshot(
+        code: '018957',
+        name: '中航机遇领航混合发起C',
+        fundType: '混合型',
+        capability: MainlineDataCapability.shortSignal,
+        status: MainlineSignalStatus.watch,
+        conclusion: '观察。',
+        rationale: '样本不足。',
+        navPointCount: 100,
+        latestNavDate: '2026-04-29',
+        latestChangePct: -0.01,
+        riskLabel: '观察',
+      );
+
+    await tester.pumpWidget(MyApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('功能'));
+    await tester.pumpAndSettle();
+
+    final downText = tester.widget<Text>(find.text('-0.01%'));
+    expect(downText.style?.color, const Color(0xFF0C7B53));
+
+    controller.mainlineSignalSnapshot = const MainlineFundSignalSnapshot(
+      code: '018957',
+      name: '中航机遇领航混合发起C',
+      fundType: '混合型',
+      capability: MainlineDataCapability.shortSignal,
+      status: MainlineSignalStatus.watch,
+      conclusion: '观察。',
+      rationale: '样本不足。',
+      navPointCount: 100,
+      latestNavDate: '2026-04-29',
+      latestChangePct: 0.01,
+      riskLabel: '观察',
+    );
+    await tester.pumpWidget(MyApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    final upText = tester.widget<Text>(find.text('+0.01%'));
+    expect(upText.style?.color, const Color(0xFFC2410C));
+  });
+
+  testWidgets('good fund tab keeps embedded preview on narrow web layout', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final controller = _buildController();
+
+    await tester.pumpWidget(MyApp(controller: controller));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('功能'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('真·好基'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('真·好基暂不在移动端内嵌打开'), findsNothing);
+    expect(find.text('打开真·好基'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('brief data quality panel is collapsed by default', (
     WidgetTester tester,
@@ -4308,7 +4382,7 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
       updatedAt: DateTime(2026, 5, 1, 14, 30),
     );
 
-    expect(snapshot.items, hasLength(8));
+    expect(snapshot.items, hasLength(10));
     expect(snapshot.items.where((item) => item.name.contains('联接')), isEmpty);
     expect(
       snapshot.items.any(
@@ -4322,7 +4396,7 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
       snapshot.items.any(
         (item) =>
             item.name.contains('芯片') &&
-            item.theme == '半导体' &&
+            item.themeName == '科创芯片' &&
             item.bucket == EtfFlowBucket.inflow,
       ),
       isTrue,
@@ -4335,8 +4409,1074 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
       isTrue,
     );
     expect(snapshot.themes.first.themeName, isNotEmpty);
-    expect(snapshot.digest.summary, contains('规则按净流/成交占比'));
+    expect(snapshot.themeSignals, isNotEmpty);
+    expect(snapshot.topicSignals, isNotEmpty);
+    expect(snapshot.digest.summary, contains('题材矩阵'));
   });
+
+  test('ETF topic board parser builds direct sector signals', () {
+    final repository = EastMoneyEtfFlowRepository(
+      client: MockClient((_) async => http.Response('not used', 500)),
+    );
+
+    final signals = repository.buildTopicSignalsFromBoardRowsForTest(
+      _sampleTopicBoardRows(),
+      etfRows: _sampleEtfRows(),
+      indexValuations: _sampleEtfIndexValuations(),
+    );
+    final commercialSpace = signals.firstWhere(
+      (signal) => signal.boardCode == 'BK0963',
+    );
+    final semiconductor = signals.firstWhere(
+      (signal) => signal.boardCode == 'BK1036',
+    );
+
+    expect(commercialSpace.displayName, '商业航天');
+    expect(commercialSpace.mainNetFlowYuan, 7561707008.0);
+    expect(commercialSpace.return1yPct, 6.84);
+    expect(commercialSpace.valuationPositionPct, isNotNull);
+    expect(
+      commercialSpace.coverageStatus,
+      EtfTopicCoverageStatus.missingShareHistory,
+    );
+    expect(commercialSpace.rowBucket, EtfThemeFlowRow.watch);
+    expect(semiconductor.displayName, '半导体');
+    expect(semiconductor.turnoverAmountYuan, 336688394526.0);
+    expect(semiconductor.return1yPct, 27.22);
+    expect(semiconductor.valuationPositionPct, isNotNull);
+    expect(
+      semiconductor.coverageStatus,
+      EtfTopicCoverageStatus.missingShareHistory,
+    );
+    expect(semiconductor.rowBucket, EtfThemeFlowRow.watch);
+    expect(signals.length, greaterThanOrEqualTo(8));
+  });
+
+  test(
+    'ETF topic board parser maps dynamic concepts to representative ETFs',
+    () {
+      final repository = EastMoneyEtfFlowRepository(
+        client: MockClient((_) async => http.Response('not used', 500)),
+      );
+
+      final signals = repository.buildTopicSignalsFromBoardRowsForTest(
+        <Map<String, dynamic>>[
+          <String, dynamic>{
+            'f12': 'BK1128',
+            'f14': 'CPO概念',
+            'f3': 0.32,
+            'f6': 227410000000.0,
+            'f62': -9510000000.0,
+            'f24': 48.24,
+            'f25': 72.0,
+          },
+          <String, dynamic>{
+            'f12': 'BK1136',
+            'f14': '光通信模块',
+            'f3': 0.26,
+            'f6': 248710000000.0,
+            'f62': -8580000000.0,
+            'f24': 34.41,
+            'f25': 63.0,
+          },
+        ],
+        etfRows: _sampleEtfRows(),
+      );
+
+      final cpo = signals.firstWhere((signal) => signal.boardCode == 'BK1128');
+      final optical = signals.firstWhere(
+        (signal) => signal.boardCode == 'BK1136',
+      );
+
+      expect(
+        cpo.representativeEtfs.map((item) => item.code),
+        contains('515880'),
+      );
+      expect(
+        optical.representativeEtfs.map((item) => item.code),
+        contains('515880'),
+      );
+      expect(cpo.coverageStatus, EtfTopicCoverageStatus.missingShareHistory);
+    },
+  );
+
+  test(
+    'ETF topic board fallback keeps one-year return and position when history fails',
+    () async {
+      final client = MockClient((request) async {
+        final url = request.url.toString();
+        if (url.contains('www.etf.run/indexes') ||
+            url.contains('FundArchivesDatas.aspx') ||
+            url.contains('stockrank/')) {
+          return http.Response('', 503);
+        }
+        if (url.contains('/api/qt/stock/kline/get')) {
+          final secid = request.url.queryParameters['secid'] ?? '';
+          if (secid.startsWith('90.')) {
+            return http.Response(
+              _sampleKlineForRequest(request.url),
+              200,
+              headers: const <String, String>{
+                'content-type': 'application/json; charset=utf-8',
+              },
+            );
+          }
+          return http.Response('history unavailable', 503);
+        }
+        if (url.contains('/api/qt/clist/get') ||
+            url.contains('/dc/ZJLX/getZDYLBData')) {
+          final fs = request.url.queryParameters['fs'];
+          if (fs == 'm:90+s:4') {
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'rc': 0,
+                'data': <String, dynamic>{
+                  'total': 1,
+                  'diff': <Map<String, dynamic>>[
+                    _sampleIndustryBoardRows().first,
+                  ],
+                },
+              }),
+              200,
+              headers: const <String, String>{
+                'content-type': 'application/json; charset=utf-8',
+              },
+            );
+          }
+          if (fs == 'm:90+t:3') {
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'rc': 0,
+                'data': <String, dynamic>{
+                  'total': 1,
+                  'diff': <Map<String, dynamic>>[
+                    _sampleConceptBoardRows().first,
+                  ],
+                },
+              }),
+              200,
+              headers: const <String, String>{
+                'content-type': 'application/json; charset=utf-8',
+              },
+            );
+          }
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'rc': 0,
+              'data': <String, dynamic>{
+                'total': _sampleEtfRows().length,
+                'diff': _sampleEtfRows(),
+              },
+            }),
+            200,
+            headers: const <String, String>{
+              'content-type': 'application/json; charset=utf-8',
+            },
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final snapshot = await EastMoneyEtfFlowRepository(
+        client: client,
+      ).fetchSnapshot();
+      final semiconductor = snapshot.topicSignals.firstWhere(
+        (signal) => signal.boardCode == 'BK1036',
+      );
+      final commercialSpace = snapshot.topicSignals.firstWhere(
+        (signal) => signal.boardCode == 'BK0963',
+      );
+
+      expect(semiconductor.return1yPct, isNotNull);
+      expect(semiconductor.valuationPositionPct, isNotNull);
+      expect(commercialSpace.return1yPct, isNotNull);
+      expect(commercialSpace.valuationPositionPct, isNotNull);
+      expect(
+        snapshot
+            .toCachedSummary()
+            .topicSignals
+            .where((signal) => signal.return1yPct != null)
+            .length,
+        greaterThanOrEqualTo(2),
+      );
+    },
+  );
+
+  test('ETF topic style buckets follow valuation and heat columns', () {
+    const strong = EtfTopicSignal(
+      key: 'strong',
+      name: '强势题材',
+      boardCode: 'BK0001',
+      mainNetFlowYuan: 1000000000,
+      turnoverAmountYuan: 10000000000,
+      valuationPercentile: 0.82,
+      positionPercentile: 0.82,
+      heatPercentile: 0.86,
+      oneYearReturnPct: 70,
+      rowBucket: EtfThemeFlowRow.inflow,
+      styleColumn: EtfTopicStyleColumn.highRichHandsome,
+    );
+    const potential = EtfTopicSignal(
+      key: 'potential',
+      name: '潜力题材',
+      boardCode: 'BK0002',
+      mainNetFlowYuan: 1000000000,
+      turnoverAmountYuan: 10000000000,
+      valuationPercentile: 0.28,
+      positionPercentile: 0.28,
+      heatPercentile: 0.42,
+      oneYearReturnPct: 12,
+      rowBucket: EtfThemeFlowRow.inflow,
+      styleColumn: EtfTopicStyleColumn.potential,
+    );
+
+    expect(etfTopicStyleColumnLabel(strong.styleColumn), '高位强势');
+    expect(etfTopicStyleColumnLabel(potential.styleColumn), '低位修复');
+  });
+
+  test('ETF stock hot rank concepts map to board heat scores', () {
+    final repository = EastMoneyEtfFlowRepository(
+      client: MockClient((_) async => http.Response('not used', 500)),
+    );
+    final scores = repository.parseTopicHeatScoresForTest(
+      const <Map<String, dynamic>>[
+        <String, dynamic>{'conceptId': 'BK0963', 'hitCount': 2000},
+        <String, dynamic>{'conceptId': 'BK1036', 'hitCount': 800},
+      ],
+    );
+
+    expect(scores['BK0963'], 1);
+    expect(scores['BK1036'], greaterThan(0));
+  });
+
+  test(
+    'ETF stock hot rank endpoint responses aggregate to heat scores',
+    () async {
+      final requestedPaths = <String>[];
+      final repository = EastMoneyEtfFlowRepository(
+        client: MockClient((request) async {
+          requestedPaths.add(request.url.path);
+          if (request.url.path == '/stockrank/getAllCurrentList') {
+            return http.Response(
+              _sampleHotRankPayload(),
+              200,
+              headers: const <String, String>{
+                'content-type': 'application/json; charset=utf-8',
+              },
+            );
+          }
+          if (request.url.path == '/stockrank/getHotStockRankList') {
+            return http.Response(
+              _sampleHotConceptPayload(),
+              200,
+              headers: const <String, String>{
+                'content-type': 'application/json; charset=utf-8',
+              },
+            );
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      final scores = await repository.fetchTopicHeatScoresForTest();
+
+      expect(requestedPaths, contains('/stockrank/getAllCurrentList'));
+      expect(requestedPaths, contains('/stockrank/getHotStockRankList'));
+      expect(scores['BK0963'], 1);
+      expect(scores['BK1036'], greaterThan(0));
+    },
+  );
+
+  test(
+    'ETF share history uses SSE daily shares without EastMoney fallback',
+    () async {
+      final requestedUrls = <String>[];
+      final client = MockClient((request) async {
+        final url = request.url.toString();
+        requestedUrls.add(url);
+        if (url.contains('/api/qt/stock/kline/get')) {
+          return http.Response('unexpected kline request', 500);
+        }
+        if (url.contains('query.sse.com.cn/commonQuery.do')) {
+          final date = request.url.queryParameters['STAT_DATE'] ?? '';
+          return http.Response(
+            _sampleSseEtfSharePayload(date, '588200'),
+            200,
+            headers: const <String, String>{
+              'content-type': 'application/json; charset=utf-8',
+            },
+          );
+        }
+        return http.Response('not found', 404);
+      });
+      final repository = EastMoneyEtfFlowRepository(client: client);
+      final item = EtfFlowItem.fromJson(<String, dynamic>{
+        'code': '588200',
+        'market': 1,
+        'name': '科创芯片ETF嘉实',
+        'price': 1.08,
+        'turnoverAmount': 4733439354.0,
+      });
+
+      final flow = await repository.fetchEtfShareHistoryFlowForTest(item);
+
+      expect(flow, isNotNull);
+      expect(flow!.shareChangePct5d, greaterThan(2));
+      expect(flow.shareChangeValueYuan5d, greaterThan(300000000));
+      expect(
+        requestedUrls.any((url) => url.contains('/api/qt/stock/kline/get')),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'ETF share history uses SZSE daily shares without EastMoney fallback',
+    () async {
+      final requestedUrls = <String>[];
+      final client = MockClient((request) async {
+        final url = request.url.toString();
+        requestedUrls.add(url);
+        if (url.contains('/api/qt/stock/kline/get')) {
+          return http.Response('unexpected kline request', 500);
+        }
+        if (url.contains('www.szse.cn/api/report/ShowReport/data')) {
+          return http.Response(
+            _sampleSzseEtfSharePayload('159915'),
+            200,
+            headers: const <String, String>{
+              'content-type': 'application/json; charset=utf-8',
+            },
+          );
+        }
+        return http.Response('not found', 404);
+      });
+      final repository = EastMoneyEtfFlowRepository(client: client);
+      final item = EtfFlowItem.fromJson(<String, dynamic>{
+        'code': '159915',
+        'market': 0,
+        'name': '创业板ETF',
+        'price': 1.78,
+        'turnoverAmount': 3000000000.0,
+      });
+
+      final flow = await repository.fetchEtfShareHistoryFlowForTest(item);
+
+      expect(flow, isNotNull);
+      expect(flow!.shareChangePct5d, greaterThan(1));
+      expect(flow.shareChangeValueYuan5d, greaterThan(300000000));
+      expect(
+        requestedUrls.any((url) => url.contains('/api/qt/stock/kline/get')),
+        isFalse,
+      );
+    },
+  );
+
+  test('ETF topic flow row keeps tiny share drift in watch', () {
+    final repository = EastMoneyEtfFlowRepository(
+      client: MockClient((_) async => http.Response('not used', 500)),
+    );
+
+    expect(
+      repository.topicFlowRowFromShareChangeForTest(
+        shareChangePct5d: 0.12,
+        shareChangeValueYuan5d: 900000000,
+        coverageStatus: EtfTopicCoverageStatus.complete,
+      ),
+      EtfThemeFlowRow.watch,
+    );
+    expect(
+      repository.topicFlowRowFromShareChangeForTest(
+        shareChangePct5d: -0.12,
+        shareChangeValueYuan5d: -900000000,
+        coverageStatus: EtfTopicCoverageStatus.complete,
+      ),
+      EtfThemeFlowRow.watch,
+    );
+    expect(
+      repository.topicFlowRowFromShareChangeForTest(
+        shareChangePct5d: 0.30,
+        shareChangeValueYuan5d: 350000000,
+        coverageStatus: EtfTopicCoverageStatus.complete,
+      ),
+      EtfThemeFlowRow.inflow,
+    );
+    expect(
+      repository.topicFlowRowFromShareChangeForTest(
+        shareChangePct5d: -0.30,
+        shareChangeValueYuan5d: -350000000,
+        coverageStatus: EtfTopicCoverageStatus.complete,
+      ),
+      EtfThemeFlowRow.outflow,
+    );
+    expect(
+      repository.topicFlowRowFromShareChangeForTest(
+        shareChangePct5d: 0.90,
+        shareChangeValueYuan5d: 50000000,
+        coverageStatus: EtfTopicCoverageStatus.complete,
+      ),
+      EtfThemeFlowRow.inflow,
+    );
+    expect(
+      repository.topicFlowRowFromShareChangeForTest(
+        shareChangePct5d: -0.90,
+        shareChangeValueYuan5d: -50000000,
+        coverageStatus: EtfTopicCoverageStatus.complete,
+      ),
+      EtfThemeFlowRow.outflow,
+    );
+  });
+
+  test('ETF theme classification prefers specific index aliases', () {
+    expect(EastMoneyEtfFlowRepository.classifyEtfTheme('科创芯片ETF嘉实'), '科创芯片');
+    expect(EastMoneyEtfFlowRepository.classifyEtfTheme('科创50ETF华夏'), '科创成长');
+    expect(EastMoneyEtfFlowRepository.classifyEtfTheme('沪深300ETF华夏'), '沪深300');
+    expect(EastMoneyEtfFlowRepository.classifyEtfTheme('中证500ETF南方'), '中证500');
+    expect(EastMoneyEtfFlowRepository.classifyEtfTheme('半导体ETF'), '半导体');
+    expect(EastMoneyEtfFlowRepository.classifyEtfTheme('煤炭ETF'), '煤炭');
+  });
+
+  test('EastMoney fund scale parser extracts disclosed share flow', () {
+    final repository = EastMoneyEtfFlowRepository(
+      client: MockClient((_) async => http.Response('not used', 500)),
+    );
+    final disclosure = repository.parseShareFlowDisclosure(
+      'var gmbd_apidata={ content:"<table><tbody><tr><td>2026-03-31</td><td>592.68</td><td>611.90</td><td>517.89</td><td>685.48</td><td>-9.83%</td></tr></tbody></table>",records:1};',
+    );
+
+    expect(disclosure, isNotNull);
+    expect(disclosure!.disclosedAt, '2026-03-31');
+    expect(disclosure.purchaseSharesYi, 592.68);
+    expect(disclosure.redemptionSharesYi, 611.90);
+    expect(disclosure.endingSharesYi, 517.89);
+    expect(disclosure.endingNetAssetYi, 685.48);
+    expect(disclosure.netPurchaseSharesYi, closeTo(-19.22, 0.001));
+  });
+
+  test('ETF share disclosure candidates use capped core representatives', () {
+    final repository = EastMoneyEtfFlowRepository(
+      client: MockClient((_) async => http.Response('not used', 500)),
+    );
+    final snapshot = repository.buildSnapshotFromRows(<Map<String, dynamic>>[
+      ..._sampleEtfRows(),
+      ..._themeRows(
+        themeName: '船舶ETF',
+        codePrefix: '570',
+        count: 8,
+        netFlowPerItem: 300000000,
+        turnoverPerItem: 20000000000,
+      ),
+      ..._themeRows(
+        themeName: '人工智能ETF',
+        codePrefix: '571',
+        count: 4,
+        netFlowPerItem: 180000000,
+        turnoverPerItem: 12000000000,
+      ),
+    ]);
+
+    final candidates = repository.selectShareDisclosureCandidatesForTest(
+      snapshot.items,
+    );
+    final themeKeys = candidates.map((item) => item.themeKey).toList();
+
+    expect(candidates.length, lessThanOrEqualTo(10));
+    expect(themeKeys, isNot(contains('other')));
+    expect(themeKeys.toSet(), hasLength(themeKeys.length));
+  });
+
+  test('ETF fetchSnapshot uses board topic source as primary view', () async {
+    var etfRunCalls = 0;
+    var hotRankCalls = 0;
+    var hotConceptCalls = 0;
+    final topicPages = <String>[];
+    final client = MockClient((request) async {
+      final url = request.url.toString();
+      if (url.contains('stockrank/getAllCurrentList')) {
+        hotRankCalls += 1;
+        return http.Response(
+          _sampleHotRankPayload(),
+          200,
+          headers: const <String, String>{
+            'content-type': 'application/json; charset=utf-8',
+          },
+        );
+      }
+      if (url.contains('stockrank/getHotStockRankList')) {
+        hotConceptCalls += 1;
+        return http.Response(
+          _sampleHotConceptPayload(),
+          200,
+          headers: const <String, String>{
+            'content-type': 'application/json; charset=utf-8',
+          },
+        );
+      }
+      if (url.contains('www.etf.run/indexes')) {
+        etfRunCalls += 1;
+        return http.Response(_sampleEtfRunHtml(), 200);
+      }
+      if (url.contains('/api/qt/clist/get') ||
+          url.contains('/dc/ZJLX/getZDYLBData')) {
+        final fs = request.url.queryParameters['fs'];
+        if (fs == 'm:90+s:4') {
+          topicPages.add('$fs:${request.url.queryParameters['pn']}');
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'rc': 0,
+              'data': <String, dynamic>{
+                'total': _sampleIndustryBoardRows().length,
+                'diff': _sampleIndustryBoardRows(),
+              },
+            }),
+            200,
+            headers: <String, String>{'content-type': 'application/json'},
+          );
+        }
+        if (fs == 'm:90+t:3') {
+          topicPages.add('$fs:${request.url.queryParameters['pn']}');
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'rc': 0,
+              'data': <String, dynamic>{
+                'total': _sampleConceptBoardRows().length,
+                'diff': _sampleConceptBoardRows(),
+              },
+            }),
+            200,
+            headers: <String, String>{'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'rc': 0,
+            'data': <String, dynamic>{
+              'total': _sampleEtfRows().length,
+              'diff': _sampleEtfRows(),
+            },
+          }),
+          200,
+          headers: <String, String>{'content-type': 'application/json'},
+        );
+      }
+      if (url.contains('FundArchivesDatas.aspx')) {
+        return http.Response(
+          'var gmbd_apidata={ content:"<table><tbody><tr><td>2026-03-31</td><td>42</td><td>18</td><td>380</td><td>410</td></tr></tbody></table>",records:1};',
+          200,
+        );
+      }
+      if (url.contains('/api/qt/stock/kline/get')) {
+        return http.Response(
+          _sampleKlineForRequest(request.url),
+          200,
+          headers: const <String, String>{
+            'content-type': 'application/json; charset=utf-8',
+          },
+        );
+      }
+      if (url.contains('query.sse.com.cn/commonQuery.do')) {
+        final date = request.url.queryParameters['STAT_DATE'] ?? '';
+        return http.Response(
+          _sampleSseEtfSharePayload(date, '588200'),
+          200,
+          headers: const <String, String>{
+            'content-type': 'application/json; charset=utf-8',
+          },
+        );
+      }
+      return http.Response('not found', 404);
+    });
+    final repository = EastMoneyEtfFlowRepository(client: client);
+
+    final snapshot = await repository.fetchSnapshot();
+
+    expect(etfRunCalls, 1);
+    expect(
+      snapshot.topicSignals.map((signal) => signal.displayName),
+      contains('商业航天'),
+    );
+    expect(
+      snapshot.topicSignals.map((signal) => signal.displayName),
+      contains('半导体'),
+    );
+    expect(
+      snapshot.sourceStatuses
+          .firstWhere((status) => status.id == 'eastmoney_topic_board_flow')
+          .message,
+      contains('行业/概念板块'),
+    );
+    expect(
+      snapshot.topicSignals
+          .firstWhere((signal) => signal.displayName == '半导体')
+          .styleColumn,
+      isNot(EtfTopicStyleColumn.coldBench),
+    );
+    expect(
+      snapshot.sourceStatuses
+          .firstWhere((status) => status.id == 'eastmoney_etf_realtime')
+          .details,
+      contains('emdatah5 getZDYLBData'),
+    );
+    expect(snapshot.topicSignals.length, lessThanOrEqualTo(40));
+    expect(hotRankCalls, 1);
+    expect(hotConceptCalls, greaterThan(0));
+    final commercialSpace = snapshot.topicSignals.firstWhere(
+      (signal) => signal.boardCode == 'BK0963',
+    );
+    expect(commercialSpace.heatPercentile, greaterThan(0));
+    expect(commercialSpace.recent60ReturnPct, isNotNull);
+    expect(commercialSpace.coverageStatus, EtfTopicCoverageStatus.complete);
+    expect(commercialSpace.rowBucket, EtfThemeFlowRow.watch);
+    expect(topicPages, containsAll(<String>['m:90+s:4:1', 'm:90+t:3:1']));
+    expect(
+      snapshot.topicSignals
+          .firstWhere((signal) => signal.boardCode == 'BK0473')
+          .rowBucket,
+      EtfThemeFlowRow.outflow,
+    );
+  });
+
+  test('ETF topic board source fetches all paged market rows', () async {
+    final client = MockClient((request) async {
+      final url = request.url.toString();
+      if (url.contains('www.etf.run/indexes') ||
+          url.contains('FundArchivesDatas.aspx')) {
+        return http.Response('', 503);
+      }
+      if (url.contains('/api/qt/stock/kline/get')) {
+        return http.Response(
+          _sampleKlineForRequest(request.url),
+          200,
+          headers: const <String, String>{
+            'content-type': 'application/json; charset=utf-8',
+          },
+        );
+      }
+      if (url.contains('/dc/ZJLX/getZDYLBData')) {
+        final fs = request.url.queryParameters['fs'];
+        final page = int.tryParse(request.url.queryParameters['pn'] ?? '') ?? 1;
+        if (fs == 'm:90+s:4') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'rc': 0,
+              'data': <String, dynamic>{
+                'total': 1,
+                'diff': page == 1
+                    ? <Map<String, dynamic>>[_sampleIndustryBoardRows().first]
+                    : <Map<String, dynamic>>[],
+              },
+            }),
+            200,
+            headers: <String, String>{'content-type': 'application/json'},
+          );
+        }
+        if (fs == 'm:90+t:3') {
+          final rows = List<Map<String, dynamic>>.generate(205, (index) {
+            return <String, dynamic>{
+              'f12': 'BKX${index.toString().padLeft(3, '0')}',
+              'f14': '测试概念$index',
+              'f3': index.isEven ? 1.0 : -1.0,
+              'f6': 1000000000.0 + index,
+              'f62': index.isEven ? 300000000.0 : -300000000.0,
+            };
+          });
+          final start = (page - 1) * 100;
+          final diff = start >= rows.length
+              ? <Map<String, dynamic>>[]
+              : rows.skip(start).take(100).toList();
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'rc': 0,
+              'data': <String, dynamic>{'total': rows.length, 'diff': diff},
+            }),
+            200,
+            headers: <String, String>{'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'rc': 0,
+            'data': <String, dynamic>{'total': 0, 'diff': <dynamic>[]},
+          }),
+          200,
+        );
+      }
+      if (url.contains('/api/qt/clist/get')) {
+        return http.Response('', 503);
+      }
+      return http.Response('not found', 404);
+    });
+
+    final snapshot = await EastMoneyEtfFlowRepository(
+      client: client,
+    ).fetchSnapshot();
+
+    expect(snapshot.topicSignals.length, 40);
+    expect(
+      snapshot.topicSignals.map((signal) => signal.displayName),
+      contains('测试概念204'),
+    );
+  });
+
+  test(
+    'ETF topic candidate selection keeps inflow topics and filters noise',
+    () async {
+      final client = MockClient((request) async {
+        final url = request.url.toString();
+        if (url.contains('www.etf.run/indexes') ||
+            url.contains('FundArchivesDatas.aspx') ||
+            url.contains('stockrank/')) {
+          return http.Response('', 503);
+        }
+        if (url.contains('/api/qt/stock/kline/get')) {
+          return http.Response(
+            _sampleKlineForRequest(request.url),
+            200,
+            headers: const <String, String>{
+              'content-type': 'application/json; charset=utf-8',
+            },
+          );
+        }
+        if (url.contains('/dc/ZJLX/getZDYLBData')) {
+          final fs = request.url.queryParameters['fs'];
+          if (fs == 'm:90+s:4') {
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'rc': 0,
+                'data': <String, dynamic>{
+                  'total': _sampleIndustryBoardRows().length,
+                  'diff': _sampleIndustryBoardRows(),
+                },
+              }),
+              200,
+              headers: const <String, String>{
+                'content-type': 'application/json; charset=utf-8',
+              },
+            );
+          }
+          if (fs == 'm:90+t:3') {
+            final rows = <Map<String, dynamic>>[
+              ..._sampleConceptBoardRows(),
+              <String, dynamic>{
+                'f12': 'BK1128',
+                'f14': 'CPO概念',
+                'f3': 0.32,
+                'f6': 227410000000.0,
+                'f62': -9510000000.0,
+                'f24': 48.24,
+                'f25': 72.0,
+              },
+              <String, dynamic>{
+                'f12': 'BK0596',
+                'f14': '融资融券',
+                'f3': 0.43,
+                'f6': 2435940000000.0,
+                'f62': -47010000000.0,
+              },
+              <String, dynamic>{
+                'f12': 'BK0821',
+                'f14': 'MSCI中国',
+                'f3': 0.1,
+                'f6': 1195960000000.0,
+                'f62': -29830000000.0,
+              },
+              <String, dynamic>{
+                'f12': 'BK0707',
+                'f14': '沪股通',
+                'f3': 0.27,
+                'f6': 1123450000000.0,
+                'f62': -27730000000.0,
+              },
+              ...List<Map<String, dynamic>>.generate(50, (index) {
+                return <String, dynamic>{
+                  'f12': 'BKP${index.toString().padLeft(3, '0')}',
+                  'f14': '强势题材$index',
+                  'f3': 0.8 + index / 100,
+                  'f6': 5000000000.0 + index,
+                  'f62': 900000000.0 + index * 10000000.0,
+                  'f24': 2.0 + index / 10,
+                  'f25': 6.0 + index / 5,
+                };
+              }),
+              ...List<Map<String, dynamic>>.generate(12, (index) {
+                return <String, dynamic>{
+                  'f12': 'BKW${index.toString().padLeft(3, '0')}',
+                  'f14': '弱势流出题材$index',
+                  'f3': -0.4,
+                  'f6': 500000000000.0 + index,
+                  'f62': -18000000000.0 - index * 100000000.0,
+                  'f24': -6.0,
+                  'f25': -12.0,
+                };
+              }),
+            ];
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'rc': 0,
+                'data': <String, dynamic>{'total': rows.length, 'diff': rows},
+              }),
+              200,
+              headers: const <String, String>{
+                'content-type': 'application/json; charset=utf-8',
+              },
+            );
+          }
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'rc': 0,
+              'data': <String, dynamic>{
+                'total': _sampleEtfRows().length,
+                'diff': _sampleEtfRows(),
+              },
+            }),
+            200,
+            headers: const <String, String>{
+              'content-type': 'application/json; charset=utf-8',
+            },
+          );
+        }
+        if (url.contains('query.sse.com.cn/commonQuery.do')) {
+          final date = request.url.queryParameters['STAT_DATE'] ?? '';
+          return http.Response(
+            _sampleSseEtfSharePayload(date, '588200'),
+            200,
+            headers: const <String, String>{
+              'content-type': 'application/json; charset=utf-8',
+            },
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final snapshot = await EastMoneyEtfFlowRepository(
+        client: client,
+      ).fetchSnapshot();
+      final names = snapshot.topicSignals.map((signal) => signal.displayName);
+
+      expect(snapshot.topicSignals.length, lessThanOrEqualTo(40));
+      expect(names, isNot(contains('融资融券')));
+      expect(names, isNot(contains('MSCI中国')));
+      expect(names, isNot(contains('沪股通')));
+      expect(names, contains('CPO概念'));
+      final cpo = snapshot.topicSignals.firstWhere(
+        (signal) => signal.displayName == 'CPO概念',
+      );
+      expect(cpo.recent60ReturnPct, 48.24);
+      expect(cpo.coverageStatus, EtfTopicCoverageStatus.complete);
+      expect(cpo.rowBucket, EtfThemeFlowRow.outflow);
+      expect(
+        snapshot.topicSignals
+            .where(
+              (signal) =>
+                  signal.coverageStatus == EtfTopicCoverageStatus.complete &&
+                  signal.rowBucket == EtfThemeFlowRow.inflow,
+            )
+            .length,
+        greaterThan(0),
+      );
+      expect(
+        snapshot.topicSignals
+            .where(
+              (signal) =>
+                  signal.coverageStatus == EtfTopicCoverageStatus.complete &&
+                  signal.rowBucket == EtfThemeFlowRow.outflow,
+            )
+            .length,
+        lessThanOrEqualTo(6),
+      );
+    },
+  );
+
+  test(
+    'ETF fetchSnapshot keeps board topics when ETF realtime list fails',
+    () async {
+      final client = MockClient((request) async {
+        final url = request.url.toString();
+        if (url.contains('www.etf.run/indexes')) {
+          return http.Response(_sampleEtfRunHtml(), 200);
+        }
+        if (url.contains('/api/qt/clist/get') ||
+            url.contains('/dc/ZJLX/getZDYLBData')) {
+          final fs = request.url.queryParameters['fs'];
+          if (fs == 'b:MK0021,b:MK0022') {
+            return http.Response('etf realtime unavailable', 503);
+          }
+          if (fs == 'm:90+s:4') {
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'rc': 0,
+                'data': <String, dynamic>{
+                  'total': _sampleIndustryBoardRows().length,
+                  'diff': _sampleIndustryBoardRows(),
+                },
+              }),
+              200,
+              headers: <String, String>{'content-type': 'application/json'},
+            );
+          }
+          if (fs == 'm:90+t:3') {
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'rc': 0,
+                'data': <String, dynamic>{
+                  'total': _sampleConceptBoardRows().length,
+                  'diff': _sampleConceptBoardRows(),
+                },
+              }),
+              200,
+              headers: <String, String>{'content-type': 'application/json'},
+            );
+          }
+        }
+        if (url.contains('/api/qt/stock/kline/get')) {
+          return http.Response(
+            _sampleKlineForRequest(request.url),
+            200,
+            headers: const <String, String>{
+              'content-type': 'application/json; charset=utf-8',
+            },
+          );
+        }
+        return http.Response('not found', 404);
+      });
+      final repository = EastMoneyEtfFlowRepository(client: client);
+
+      final snapshot = await repository.fetchSnapshot();
+
+      expect(snapshot.items, isEmpty);
+      expect(
+        snapshot.topicSignals.map((signal) => signal.displayName),
+        containsAll(<String>['商业航天', '半导体']),
+      );
+      expect(
+        snapshot.topicSignals.every(
+          (signal) =>
+              signal.coverageStatus ==
+              EtfTopicCoverageStatus.missingRepresentativeEtf,
+        ),
+        isTrue,
+      );
+      expect(
+        snapshot.sourceStatuses
+            .firstWhere((status) => status.id == 'eastmoney_etf_realtime')
+            .quality,
+        DataQuality.degraded,
+      );
+      expect(
+        snapshot.sourceStatuses
+            .firstWhere((status) => status.id == 'eastmoney_topic_board_flow')
+            .quality,
+        isNot(DataQuality.degraded),
+      );
+      expect(snapshot.digest.summary, contains('ETF实时列表暂不可用'));
+    },
+  );
+
+  test('ETF.run parser extracts valuation and heat inputs', () {
+    final repository = EastMoneyEtfFlowRepository(
+      client: MockClient((_) async => http.Response('not used', 500)),
+    );
+    final values = repository.parseEtfRunIndexValuations('''
+<table><tbody><tr>
+<td><a>中证红利</a><div>更新至04/30</div></td>
+<td>000922</td><td>6120.00</td><td>1.20%</td><td>26.50%</td><td>6500.00</td><td>-5.80%</td><td>7.80</td><td>42.00%</td><td>0.82</td><td>35.00%</td><td>指数分析</td>
+</tr></tbody></table>
+''');
+
+    final redDividend = values['000922'];
+    expect(redDividend, isNotNull);
+    expect(redDividend!.name, '中证红利');
+    expect(redDividend.updatedLabel, '04/30');
+    expect(redDividend.pePercentile, 0.42);
+    expect(redDividend.pbPercentile, 0.35);
+    expect(redDividend.heatPercentile, isNotNull);
+  });
+
+  test(
+    'ETF topic source falls back to ETF-derived signals when boards fail',
+    () async {
+      final client = MockClient((request) async {
+        final url = request.url.toString();
+        if (url.contains('www.etf.run/indexes')) {
+          return http.Response('', 503);
+        }
+        if (url.contains('FundArchivesDatas.aspx')) {
+          return http.Response('', 503);
+        }
+        if (url.contains('/api/qt/clist/get') ||
+            url.contains('/dc/ZJLX/getZDYLBData')) {
+          if (request.url.queryParameters['fs'] == 'm:90+s:4' ||
+              request.url.queryParameters['fs'] == 'm:90+t:3') {
+            return http.Response('board unavailable', 503);
+          }
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'rc': 0,
+              'data': <String, dynamic>{
+                'total': _sampleEtfRows().length,
+                'diff': _sampleEtfRows(),
+              },
+            }),
+            200,
+            headers: <String, String>{'content-type': 'application/json'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+      final repository = EastMoneyEtfFlowRepository(client: client);
+
+      final snapshot = await repository.fetchSnapshot();
+
+      expect(snapshot.topicSignals, isNotEmpty);
+      expect(
+        snapshot.sourceStatuses
+            .firstWhere((status) => status.id == 'eastmoney_topic_board_flow')
+            .message,
+        contains('ETF代表产品'),
+      );
+      expect(
+        snapshot.toCachedSummary().topicSignalsForCell(
+          EtfThemeFlowRow.inflow,
+          EtfTopicStyleColumn.newPower,
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'ETF share baseline creates estimated share change on second refresh',
+    () {
+      final repository = EastMoneyEtfFlowRepository(
+        client: MockClient((_) async => http.Response('not used', 500)),
+      );
+      final first = repository.buildSnapshotFromRows(_sampleEtfRows());
+      final baselines = <String, EtfShareBaseline>{
+        for (final item in first.items)
+          if (item.estimatedShares != null)
+            item.code: EtfShareBaseline(
+              code: item.code,
+              estimatedShares: item.estimatedShares!,
+              price: item.price,
+              updatedAtIso: first.updatedAt.toIso8601String(),
+            ),
+      };
+      final secondRows = _sampleEtfRows().map((row) {
+        if (row['f12'] == '588200') {
+          return <String, dynamic>{...row, 'f20': 45497755488};
+        }
+        return row;
+      }).toList();
+      final second = repository.buildSnapshotFromRows(
+        secondRows,
+        shareBaselines: baselines,
+      );
+      final chip = second.items.firstWhere((item) => item.code == '588200');
+
+      expect(chip.estimatedShareChange, isNotNull);
+      expect(chip.shareFlowConfidence, greaterThan(0));
+    },
+  );
 
   test('MainlineSignalService classifies capability tiers and signals', () {
     final service = MainlineSignalService();
@@ -4383,83 +5523,86 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
     expect(snapshot.rationale, contains('超跌'));
   });
 
-  test('MainlineSignalService separates high position strong from true overheat', () {
-    final service = MainlineSignalService();
-    final strongMarket = MainlineMarketInput(
-      sectorSnapshot: const SectorSnapshot(
-        code: 'BK1128',
-        name: 'CPO概念',
-        changePct: 3.2,
-        upCount: 42,
-        downCount: 8,
-        leadingStockName: '中际旭创',
-        leadingStockCode: '300308',
-        leadingStockChangePct: 5.6,
-        quoteTime: '2026-04-30',
-      ),
-      holdingQuotes: const <StockQuote>[
-        StockQuote(code: '300308', name: '中际旭创', changePct: 5.6),
-        StockQuote(code: '002281', name: '天孚通信', changePct: 4.8),
-      ],
-      holdingFocusStocks: const <RepresentativeStock>[
-        RepresentativeStock(
-          code: '300308',
-          name: '中际旭创',
-          marketSymbol: 'sz300308',
-          aggregateWeightPct: 9.43,
-          weightedScore: 90,
-          fundCount: 1,
-          priorityFundCount: 1,
-          reason: '基金高权重持仓',
-          isHoldingFocus: true,
-        ),
-      ],
-      sectorLeaderStocks: const <RepresentativeStock>[
-        RepresentativeStock(
-          code: '300308',
-          name: '中际旭创',
-          marketSymbol: 'sz300308',
-          aggregateWeightPct: 0,
-          weightedScore: 95,
-          fundCount: 0,
-          priorityFundCount: 0,
-          reason: '板块龙头',
-          isSectorLeader: true,
-        ),
-      ],
-    );
-
-    final highPosition = service.buildSnapshotFromHistory(
-      _mainlineFundSnapshot(_highPositionStrongNav()),
-      market: strongMarket,
-    );
-
-    expect(highPosition.marketState, MainlineMarketState.highPositionStrong);
-    expect(highPosition.conclusion, contains('高位强势'));
-    expect(highPosition.conclusion, isNot(contains('趋势已经坏')));
-    expect(highPosition.status, isNot(MainlineSignalStatus.overheated));
-
-    final trueOverheat = service.buildSnapshotFromHistory(
-      _mainlineFundSnapshot(_trueOverheatedNav()),
-      market: const MainlineMarketInput(
-        sectorSnapshot: SectorSnapshot(
+  test(
+    'MainlineSignalService separates high position strong from true overheat',
+    () {
+      final service = MainlineSignalService();
+      final strongMarket = MainlineMarketInput(
+        sectorSnapshot: const SectorSnapshot(
           code: 'BK1128',
           name: 'CPO概念',
-          changePct: -2.8,
-          upCount: 8,
-          downCount: 42,
+          changePct: 3.2,
+          upCount: 42,
+          downCount: 8,
           leadingStockName: '中际旭创',
           leadingStockCode: '300308',
-          leadingStockChangePct: -6.2,
+          leadingStockChangePct: 5.6,
           quoteTime: '2026-04-30',
         ),
-      ),
-    );
+        holdingQuotes: const <StockQuote>[
+          StockQuote(code: '300308', name: '中际旭创', changePct: 5.6),
+          StockQuote(code: '002281', name: '天孚通信', changePct: 4.8),
+        ],
+        holdingFocusStocks: const <RepresentativeStock>[
+          RepresentativeStock(
+            code: '300308',
+            name: '中际旭创',
+            marketSymbol: 'sz300308',
+            aggregateWeightPct: 9.43,
+            weightedScore: 90,
+            fundCount: 1,
+            priorityFundCount: 1,
+            reason: '基金高权重持仓',
+            isHoldingFocus: true,
+          ),
+        ],
+        sectorLeaderStocks: const <RepresentativeStock>[
+          RepresentativeStock(
+            code: '300308',
+            name: '中际旭创',
+            marketSymbol: 'sz300308',
+            aggregateWeightPct: 0,
+            weightedScore: 95,
+            fundCount: 0,
+            priorityFundCount: 0,
+            reason: '板块龙头',
+            isSectorLeader: true,
+          ),
+        ],
+      );
 
-    expect(trueOverheat.marketState, MainlineMarketState.trueOverheated);
-    expect(trueOverheat.status, MainlineSignalStatus.overheated);
-    expect(trueOverheat.conclusion, contains('真过热'));
-  });
+      final highPosition = service.buildSnapshotFromHistory(
+        _mainlineFundSnapshot(_highPositionStrongNav()),
+        market: strongMarket,
+      );
+
+      expect(highPosition.marketState, MainlineMarketState.highPositionStrong);
+      expect(highPosition.conclusion, contains('高位强势'));
+      expect(highPosition.conclusion, isNot(contains('趋势已经坏')));
+      expect(highPosition.status, isNot(MainlineSignalStatus.overheated));
+
+      final trueOverheat = service.buildSnapshotFromHistory(
+        _mainlineFundSnapshot(_trueOverheatedNav()),
+        market: const MainlineMarketInput(
+          sectorSnapshot: SectorSnapshot(
+            code: 'BK1128',
+            name: 'CPO概念',
+            changePct: -2.8,
+            upCount: 8,
+            downCount: 42,
+            leadingStockName: '中际旭创',
+            leadingStockCode: '300308',
+            leadingStockChangePct: -6.2,
+            quoteTime: '2026-04-30',
+          ),
+        ),
+      );
+
+      expect(trueOverheat.marketState, MainlineMarketState.trueOverheated);
+      expect(trueOverheat.status, MainlineSignalStatus.overheated);
+      expect(trueOverheat.conclusion, contains('真过热'));
+    },
+  );
 
   test('MainlineSignalService backtest uses next nav point', () {
     final service = MainlineSignalService();
@@ -4502,7 +5645,6 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
     );
 
     final snapshot = repository.buildSnapshotFromRows(<Map<String, dynamic>>[
-      ..._sampleEtfRows(),
       ..._themeRows(
         themeName: '人工智能ETF',
         codePrefix: '560',
@@ -4522,15 +5664,15 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
     final aiIndex = snapshot.themes.indexWhere(
       (theme) => theme.themeName == '科技/AI',
     );
-    final broadIndex = snapshot.themes.indexWhere(
-      (theme) => theme.themeName == '宽基',
+    final csi300Index = snapshot.themes.indexWhere(
+      (theme) => theme.themeName == '沪深300',
     );
 
     expect(aiIndex, isNonNegative);
-    expect(broadIndex, isNonNegative);
-    expect(aiIndex, lessThan(broadIndex));
+    expect(csi300Index, isNonNegative);
+    expect(aiIndex, lessThan(csi300Index));
     expect(snapshot.themes[aiIndex].netFlow, greaterThan(4600000000));
-    expect(snapshot.themes[broadIndex].netFlow, greaterThan(4000000000));
+    expect(snapshot.themes[csi300Index].netFlow, greaterThan(4000000000));
   });
 
   test(
@@ -4601,7 +5743,7 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
     },
   );
 
-  testWidgets('ETF feature page renders matrix search and digest', (
+  testWidgets('ETF feature page renders topic matrix and bubble chart', (
     WidgetTester tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(900, 1400));
@@ -4617,21 +5759,74 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
     await tester.tap(find.text('ETF资金先知'));
     await tester.pumpAndSettle();
 
-    expect(find.text('全市场概览'), findsOneWidget);
-    expect(find.text('方向排行'), findsOneWidget);
-    expect(find.text('五类矩阵'), findsOneWidget);
-    expect(find.text('规则/AI解读'), findsOneWidget);
-    expect(find.text('资金正在进'), findsOneWidget);
-    expect(find.text('科创芯片ETF嘉实'), findsOneWidget);
+    expect(find.text('题材资金流向矩阵'), findsOneWidget);
+    expect(find.text('题材气泡图'), findsOneWidget);
+    expect(find.text('热门40数据对照'), findsOneWidget);
+    expect(find.text('题材说明'), findsOneWidget);
+    expect(find.text('ETF代表 · 数据完整'), findsOneWidget);
+    expect(find.text('份额流向 · 数据完整'), findsOneWidget);
+    expect(find.text('位置热度 · 数据完整'), findsOneWidget);
+    expect(find.text('题材资金 · 数据完整'), findsOneWidget);
+    expect(find.text('高位强势'), findsWidgets);
+    expect(find.text('趋势成长'), findsWidgets);
+    expect(find.text('低位修复'), findsWidgets);
+    expect(find.text('高位滞涨'), findsWidgets);
+    expect(find.text('近5日份额%'), findsWidgets);
+    expect(find.text('近5日金额'), findsWidgets);
+    expect(find.text('估值位置'), findsWidgets);
+    expect(find.text('入矩阵状态'), findsWidgets);
+    expect(find.text('流入'), findsWidgets);
+    expect(find.text('观望'), findsWidgets);
+    expect(find.text('流出'), findsWidgets);
+    expect(find.text('商业航天'), findsWidgets);
+    expect(find.text('半导体'), findsWidgets);
+    expect(find.text('半导体材料'), findsWidgets);
+    expect(find.text('动漫游戏'), findsWidgets);
+    expect(find.byKey(const ValueKey('etfTopicBubbleChart')), findsOneWidget);
+    expect(find.byKey(const ValueKey('etfTopicDataScroll')), findsOneWidget);
+    expect(find.textContaining('资金口径'), findsNothing);
+    expect(find.textContaining('置信'), findsNothing);
+    expect(find.textContaining('估值分位'), findsNothing);
+    expect(find.textContaining('申赎'), findsNothing);
 
-    await tester.enterText(find.byType(TextField).last, '证券');
+    await tester.tap(find.text('半导体').first);
     await tester.pumpAndSettle();
 
-    expect(find.text('科创芯片ETF嘉实'), findsNothing);
-    await tester.tap(find.text('流出').last);
-    await tester.pumpAndSettle();
-    expect(find.text('证券ETF'), findsOneWidget);
+    expect(find.textContaining('代表ETF：'), findsOneWidget);
+    expect(find.textContaining('科创芯片ETF嘉实'), findsOneWidget);
   });
+
+  testWidgets(
+    'ETF topic matrix and bubble chart keep mobile layout scrollable',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final controller = _buildController()
+        ..etfFlowSummary = _fakeEtfFlowSnapshot().toCachedSummary();
+
+      await tester.pumpWidget(MyApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('功能'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ETF'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('etfTopicMatrixScroll')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('etfTopicBubbleScroll')),
+        findsOneWidget,
+      );
+      expect(find.text('高位强势'), findsWidgets);
+      expect(find.text('趋势成长'), findsWidgets);
+      expect(find.text('低位修复'), findsWidgets);
+      expect(find.text('高位滞涨'), findsWidgets);
+      expect(find.textContaining('资金口径'), findsNothing);
+    },
+  );
 
   testWidgets('mainline feature page renders rule-based fund state', (
     WidgetTester tester,
@@ -4706,6 +5901,8 @@ class _MemoryStore implements AppStore {
   final Map<InvestmentSector, List<BriefChatSession>> _chatSessions =
       <InvestmentSector, List<BriefChatSession>>{};
   EtfFlowSnapshotSummary? _etfFlowSummary;
+  Map<String, EtfShareBaseline> _etfShareBaselines =
+      <String, EtfShareBaseline>{};
 
   @override
   Future<InvestmentSector> loadActiveSector() async => _activeSector;
@@ -4754,6 +5951,10 @@ class _MemoryStore implements AppStore {
   @override
   Future<EtfFlowSnapshotSummary?> loadCachedEtfFlowSnapshotSummary() async =>
       _etfFlowSummary;
+
+  @override
+  Future<Map<String, EtfShareBaseline>> loadEtfShareBaselines() async =>
+      _etfShareBaselines;
 
   @override
   Future<void> saveActiveSector(InvestmentSector sector) async {
@@ -4831,6 +6032,13 @@ class _MemoryStore implements AppStore {
     EtfFlowSnapshotSummary? summary,
   ) async {
     _etfFlowSummary = summary;
+  }
+
+  @override
+  Future<void> saveEtfShareBaselines(
+    Map<String, EtfShareBaseline> baselines,
+  ) async {
+    _etfShareBaselines = baselines;
   }
 }
 
@@ -5777,12 +6985,18 @@ class _BlockingConclusionLlmService extends OpenAiCompatibleLlmService {
 
 class _FakeEtfFlowRepository implements EtfFlowRepository {
   @override
-  Future<EtfFlowSnapshot> fetchSnapshot() async => _fakeEtfFlowSnapshot();
+  Future<EtfFlowSnapshot> fetchSnapshot({
+    Map<String, EtfShareBaseline> shareBaselines =
+        const <String, EtfShareBaseline>{},
+  }) async => _fakeEtfFlowSnapshot(shareBaselines: shareBaselines);
 }
 
 class _FailingEtfFlowRepository implements EtfFlowRepository {
   @override
-  Future<EtfFlowSnapshot> fetchSnapshot() async {
+  Future<EtfFlowSnapshot> fetchSnapshot({
+    Map<String, EtfShareBaseline> shareBaselines =
+        const <String, EtfShareBaseline>{},
+  }) async {
     throw Exception('ETF source down');
   }
 }
@@ -5934,6 +7148,7 @@ List<Map<String, dynamic>> _sampleEtfRows() {
       'f12': '588000',
       'f13': 1,
       'f14': '科创50ETF华夏',
+      'f2': 1.32,
       'f3': 5.02,
       'f6': 8401295638.0,
       'f20': 74196237348,
@@ -5944,6 +7159,7 @@ List<Map<String, dynamic>> _sampleEtfRows() {
       'f12': '588200',
       'f13': 1,
       'f14': '科创芯片ETF嘉实',
+      'f2': 1.08,
       'f3': 1.52,
       'f6': 4733439354.0,
       'f20': 44497755488,
@@ -5954,6 +7170,7 @@ List<Map<String, dynamic>> _sampleEtfRows() {
       'f12': '512880',
       'f13': 1,
       'f14': '证券ETF',
+      'f2': 0.98,
       'f3': -1.25,
       'f6': 2600000000.0,
       'f20': 18000000000,
@@ -5964,6 +7181,7 @@ List<Map<String, dynamic>> _sampleEtfRows() {
       'f12': '159915',
       'f13': 0,
       'f14': '创业板ETF',
+      'f2': 1.78,
       'f3': 0.45,
       'f6': 3000000000.0,
       'f20': 20000000000,
@@ -5974,6 +7192,7 @@ List<Map<String, dynamic>> _sampleEtfRows() {
       'f12': '512170',
       'f13': 1,
       'f14': '医疗ETF',
+      'f2': 0.62,
       'f3': -0.2,
       'f6': 1200000000.0,
       'f20': 9000000000,
@@ -5984,6 +7203,7 @@ List<Map<String, dynamic>> _sampleEtfRows() {
       'f12': '518880',
       'f13': 1,
       'f14': '黄金ETF',
+      'f2': 6.2,
       'f3': 0.1,
       'f6': 900000000.0,
       'f20': 7000000000,
@@ -5994,6 +7214,7 @@ List<Map<String, dynamic>> _sampleEtfRows() {
       'f12': '513100',
       'f13': 1,
       'f14': '纳指ETF',
+      'f2': 1.45,
       'f3': 0.25,
       'f6': 800000000.0,
       'f20': 6000000000,
@@ -6001,9 +7222,32 @@ List<Map<String, dynamic>> _sampleEtfRows() {
       'f62': -10000000.0,
     },
     <String, dynamic>{
+      'f12': '512660',
+      'f13': 1,
+      'f14': '军工ETF',
+      'f2': 1.05,
+      'f3': 0.9,
+      'f6': 4200000000.0,
+      'f20': 18000000000,
+      'f21': 18000000000,
+      'f62': 350000000.0,
+    },
+    <String, dynamic>{
+      'f12': '515880',
+      'f13': 1,
+      'f14': '通信ETF',
+      'f2': 1.16,
+      'f3': 0.8,
+      'f6': 3600000000.0,
+      'f20': 12000000000,
+      'f21': 12000000000,
+      'f62': -200000000.0,
+    },
+    <String, dynamic>{
       'f12': '511990',
       'f13': 1,
       'f14': '华宝添益ETF',
+      'f2': 100.0,
       'f3': 0.0,
       'f6': 13564957696.0,
       'f20': 71881369579,
@@ -6014,6 +7258,7 @@ List<Map<String, dynamic>> _sampleEtfRows() {
       'f12': '000000',
       'f13': 1,
       'f14': '沪深300ETF联接',
+      'f2': 1.2,
       'f3': 0.3,
       'f6': 200000000.0,
       'f20': 1000000000,
@@ -6021,6 +7266,315 @@ List<Map<String, dynamic>> _sampleEtfRows() {
       'f62': 10000000.0,
     },
   ];
+}
+
+List<Map<String, dynamic>> _sampleIndustryBoardRows() {
+  return <Map<String, dynamic>>[
+    <String, dynamic>{
+      'f12': 'BK1036',
+      'f14': '半导体',
+      'f3': 3.40,
+      'f6': 336688394526.0,
+      'f62': 6930509824.0,
+      'f24': 4.0,
+      'f25': 27.22,
+    },
+    <String, dynamic>{
+      'f12': 'BK0473',
+      'f14': '证券Ⅱ',
+      'f3': 0.45,
+      'f6': 78000000000.0,
+      'f62': -980000000.0,
+      'f24': 1.0,
+      'f25': -12.0,
+    },
+    <String, dynamic>{
+      'f12': 'BK1325',
+      'f14': '半导体材料',
+      'f3': 2.71,
+      'f6': 48000000000.0,
+      'f62': 495535200.0,
+      'f24': 6.2,
+      'f25': 18.0,
+    },
+    <String, dynamic>{
+      'f12': 'BK1037',
+      'f14': '消费电子',
+      'f3': -0.8,
+      'f6': 56000000000.0,
+      'f62': -920000000.0,
+      'f24': -2.0,
+      'f25': -6.0,
+    },
+    <String, dynamic>{
+      'f12': 'BK1202',
+      'f14': '房地产',
+      'f3': 1.41,
+      'f6': 45000000000.0,
+      'f62': 919034640.0,
+      'f24': -6.0,
+      'f25': -18.0,
+    },
+  ];
+}
+
+List<Map<String, dynamic>> _sampleConceptBoardRows() {
+  return <Map<String, dynamic>>[
+    <String, dynamic>{
+      'f12': 'BK0963',
+      'f14': '商业航天',
+      'f3': 1.31,
+      'f6': 271796615222.0,
+      'f62': 7561707008.0,
+      'f24': -4.84,
+      'f25': 6.84,
+    },
+    <String, dynamic>{
+      'f12': 'BK0891',
+      'f14': '国产芯片',
+      'f3': 1.63,
+      'f6': 566792370573.0,
+      'f62': 4779520000.0,
+      'f24': 1.08,
+      'f25': 15.95,
+    },
+    <String, dynamic>{
+      'f12': 'BK1184',
+      'f14': '人形机器人',
+      'f3': 1.41,
+      'f6': 62000000000.0,
+      'f62': 494675712.0,
+      'f24': 2.0,
+      'f25': 12.0,
+    },
+    <String, dynamic>{
+      'f12': 'BK0921',
+      'f14': '卫星互联网',
+      'f3': 2.22,
+      'f6': 122000000000.0,
+      'f62': 2349171712.0,
+      'f24': -9.43,
+      'f25': 10.2,
+    },
+    <String, dynamic>{
+      'f12': 'BK1046',
+      'f14': '网络游戏',
+      'f3': -1.2,
+      'f6': 33000000000.0,
+      'f62': -840000000.0,
+      'f24': -3.0,
+      'f25': 12.0,
+    },
+  ];
+}
+
+List<Map<String, dynamic>> _sampleTopicBoardRows() {
+  return <Map<String, dynamic>>[
+    ..._sampleIndustryBoardRows(),
+    ..._sampleConceptBoardRows(),
+  ];
+}
+
+String _sampleKlineForRequest(Uri uri) {
+  final secid = uri.queryParameters['secid'] ?? '';
+  if (secid.startsWith('90.')) {
+    return _sampleTopicKline(secid.substring(3));
+  }
+  return _sampleEtfShareKline(
+    code: secid.contains('.') ? secid.split('.').last : secid,
+  );
+}
+
+String _sampleTopicKline(String boardCode) {
+  final start = switch (boardCode) {
+    'BK1036' => 850.0,
+    'BK0963' => 780.0,
+    'BK1128' => 620.0,
+    'BK1046' => 1400.0,
+    _ => 1000.0,
+  };
+  final slope = switch (boardCode) {
+    'BK1036' => 3.9,
+    'BK0963' => 2.6,
+    'BK1128' => 4.4,
+    'BK1046' => -0.8,
+    _ => 1.5,
+  };
+  final rows = List<String>.generate(260, (index) {
+    final date = DateTime(2025, 1, 1).add(Duration(days: index));
+    final open = start + index * slope;
+    final close = open + (index % 5 - 2) * 1.5;
+    final day =
+        '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+    return '$day,${open.toStringAsFixed(2)},${close.toStringAsFixed(2)},${(close + 6).toStringAsFixed(2)},${(close - 6).toStringAsFixed(2)},100000,1000000000.00,1.00';
+  });
+  return jsonEncode(<String, dynamic>{
+    'rc': 0,
+    'data': <String, dynamic>{
+      'code': boardCode,
+      'name': boardCode,
+      'klines': rows,
+    },
+  });
+}
+
+String _sampleEtfShareKline({required String code, int count = 20}) {
+  final latestClose = switch (code) {
+    '588200' => 1.08,
+    '588000' => 1.32,
+    '512880' => 0.98,
+    '512170' => 0.62,
+    '512660' => 1.05,
+    '515880' => 1.16,
+    _ => 1.00,
+  };
+  final baseShares = switch (code) {
+    '588200' => 41000000000.0,
+    '512880' => 18000000000.0,
+    '588000' => 56000000000.0,
+    '512660' => 17000000000.0,
+    '515880' => 9800000000.0,
+    _ => 10000000000.0,
+  };
+  final changeRatio = switch (code) {
+    '588200' => 0.035,
+    '512880' => -0.050,
+    '588000' => 0.002,
+    '512660' => 0.002,
+    '515880' => -0.050,
+    _ => 0.0,
+  };
+  final rows = List<String>.generate(count, (index) {
+    final date = DateTime(2026, 4, 1).add(Duration(days: index));
+    final close = latestClose * (1 - 0.001 * (count - index - 1));
+    final progress = index / math.max(count - 1, 1);
+    final shares = baseShares * (1 + changeRatio * progress);
+    final marketValue = shares * close;
+    final day =
+        '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+    return '$day,${close.toStringAsFixed(4)},${close.toStringAsFixed(4)},${(close * 1.01).toStringAsFixed(4)},${(close * 0.99).toStringAsFixed(4)},100000,1000000000.00,1.00,0.00,0.00,0.00,${marketValue.toStringAsFixed(2)}';
+  });
+  return jsonEncode(<String, dynamic>{
+    'rc': 0,
+    'data': <String, dynamic>{'code': code, 'name': code, 'klines': rows},
+  });
+}
+
+String _sampleSseEtfSharePayload(String hyphenDate, String code) {
+  final compact = hyphenDate.replaceAll('-', '');
+  final index = _sampleShareDateIndex(compact);
+  if (index == null) {
+    return jsonEncode(<String, dynamic>{
+      'result': <Map<String, dynamic>>[],
+      'pageHelp': <String, dynamic>{'total': 0},
+    });
+  }
+  double sharesWanFor(String etfCode) {
+    final base = switch (etfCode) {
+      '588200' => 1280000.0,
+      '512660' => 1700000.0,
+      '515880' => 980000.0,
+      '512880' => 1800000.0,
+      '588000' => 4192766.82,
+      _ => 1000000.0,
+    };
+    final step = switch (etfCode) {
+      '588200' => 6200.0,
+      '512660' => 900.0,
+      '515880' => -9800.0,
+      '512880' => -18000.0,
+      '588000' => 1100.0,
+      _ => 0.0,
+    };
+    return base + index * step;
+  }
+
+  final codes = <String>{
+    code,
+    '588200',
+    '512660',
+    '515880',
+    '512880',
+    '588000',
+  };
+  return jsonEncode(<String, dynamic>{
+    'result': codes
+        .map(
+          (etfCode) => <String, dynamic>{
+            'STAT_DATE': hyphenDate,
+            'SEC_CODE': etfCode,
+            'SEC_NAME': 'ETF$etfCode',
+            'TOT_VOL': sharesWanFor(etfCode).toStringAsFixed(2),
+          },
+        )
+        .toList(),
+    'pageHelp': <String, dynamic>{'total': codes.length},
+  });
+}
+
+String _sampleSzseEtfSharePayload(String code) {
+  final dates = <String>[
+    '2026-04-30',
+    '2026-04-29',
+    '2026-04-28',
+    '2026-04-27',
+    '2026-04-24',
+    '2026-04-23',
+  ];
+  final rows = <Map<String, dynamic>>[];
+  for (var index = 0; index < dates.length; index += 1) {
+    rows.add(<String, dynamic>{
+      'size_date': dates[index],
+      'fund_code': index == 0 ? '$code  ' : code,
+      'security_short_name': '创业板ETF易方达',
+      'current_size': (1245000.0 - index * 5200.0).toStringAsFixed(2),
+    });
+  }
+  return jsonEncode(<Map<String, dynamic>>[
+    <String, dynamic>{'data': rows, 'error': null},
+  ]);
+}
+
+int? _sampleShareDateIndex(String compactDate) {
+  return switch (compactDate) {
+    '20260423' => 0,
+    '20260424' => 1,
+    '20260427' => 2,
+    '20260428' => 3,
+    '20260429' => 4,
+    '20260430' => 5,
+    _ => null,
+  };
+}
+
+String _sampleHotRankPayload() {
+  return jsonEncode(<String, dynamic>{
+    'status': 0,
+    'code': 0,
+    'data': <Map<String, dynamic>>[
+      <String, dynamic>{'sc': 'SZ000066', 'rk': 1},
+      <String, dynamic>{'sc': 'SH600433', 'rk': 2},
+    ],
+  });
+}
+
+String _sampleHotConceptPayload() {
+  return jsonEncode(<String, dynamic>{
+    'status': 0,
+    'code': 0,
+    'data': <Map<String, dynamic>>[
+      <String, dynamic>{
+        'conceptId': 'BK0963',
+        'conceptName': '商业航天',
+        'hitCount': 2000,
+      },
+      <String, dynamic>{
+        'conceptId': 'BK1036',
+        'conceptName': '半导体',
+        'hitCount': 800,
+      },
+    ],
+  });
 }
 
 List<Map<String, dynamic>> _themeRows({
@@ -6035,6 +7589,7 @@ List<Map<String, dynamic>> _themeRows({
       'f12': '$codePrefix${index.toString().padLeft(3, '0')}',
       'f13': 1,
       'f14': '$themeName$index',
+      'f2': 1.0,
       'f3': 0.5 + index * 0.1,
       'f6': turnoverPerItem,
       'f20': 10000000000,
@@ -6044,13 +7599,296 @@ List<Map<String, dynamic>> _themeRows({
   });
 }
 
-EtfFlowSnapshot _fakeEtfFlowSnapshot() {
-  return EastMoneyEtfFlowRepository(
+EtfFlowSnapshot _fakeEtfFlowSnapshot({
+  Map<String, EtfShareBaseline> shareBaselines =
+      const <String, EtfShareBaseline>{},
+}) {
+  final repository = EastMoneyEtfFlowRepository(
     client: MockClient((_) async => http.Response('not used', 500)),
-  ).buildSnapshotFromRows(
+  );
+  return repository.buildSnapshotFromRows(
     _sampleEtfRows(),
     updatedAt: DateTime(2026, 5, 1, 14, 30),
+    shareBaselines: shareBaselines,
+    shareDisclosures: _sampleEtfShareDisclosures(),
+    indexValuations: _sampleEtfIndexValuations(),
+    topicSignals: _sampleCompleteTopicSignals(),
   );
+}
+
+List<EtfTopicSignal> _sampleCompleteTopicSignals() {
+  final representatives = _sampleEtfRows()
+      .map(
+        (row) => EtfFlowItem.fromJson(<String, dynamic>{
+          'code': row['f12'],
+          'market': row['f13'],
+          'name': row['f14'],
+          'price': row['f2'],
+          'changePct': row['f3'],
+          'turnoverAmount': row['f6'],
+          'totalMarketValue': row['f20'],
+          'intradayMainNetFlow': row['f62'],
+          'themeKey': '',
+          'themeName': '',
+          'indexCode': '',
+          'indexName': '',
+          'theme': '',
+        }),
+      )
+      .toList();
+  EtfFlowItem etf(String code) =>
+      representatives.firstWhere((item) => item.code == code);
+  return <EtfTopicSignal>[
+    EtfTopicSignal(
+      key: 'semiconductor',
+      name: '半导体',
+      boardCode: 'BK1036',
+      sourceLabel: '行业板块',
+      mainNetFlowYuan: 6930509824.0,
+      turnoverAmountYuan: 336688394526.0,
+      changePct: 3.40,
+      recent60ReturnPct: 4.0,
+      oneYearReturnPct: 88,
+      return1yPct: 88,
+      valuationPositionPct: 0.62,
+      shareChangePct5d: 1.1,
+      shareChangeValueYuan5d: 520000000,
+      coverageStatus: EtfTopicCoverageStatus.complete,
+      flowSourceLabel: '近5个交易日代表ETF份额',
+      rowBucket: EtfThemeFlowRow.inflow,
+      styleColumn: EtfTopicStyleColumn.newPower,
+      score: 100,
+      representativeEtfs: <EtfFlowItem>[etf('588200')],
+    ),
+    EtfTopicSignal(
+      key: 'commercial_space',
+      name: '商业航天',
+      boardCode: 'BK0963',
+      sourceLabel: '概念板块',
+      mainNetFlowYuan: 7561707008.0,
+      turnoverAmountYuan: 271796615222.0,
+      changePct: 1.31,
+      recent60ReturnPct: -4.84,
+      oneYearReturnPct: 58,
+      return1yPct: 58,
+      valuationPositionPct: 0.52,
+      shareChangePct5d: 0.2,
+      shareChangeValueYuan5d: 80000000,
+      coverageStatus: EtfTopicCoverageStatus.complete,
+      flowSourceLabel: '近5个交易日代表ETF份额',
+      rowBucket: EtfThemeFlowRow.watch,
+      styleColumn: EtfTopicStyleColumn.newPower,
+      score: 92,
+      representativeEtfs: <EtfFlowItem>[etf('512660')],
+    ),
+    EtfTopicSignal(
+      key: 'broker',
+      name: '证券公司',
+      boardCode: 'BK0473',
+      sourceLabel: '行业板块',
+      mainNetFlowYuan: -980000000.0,
+      turnoverAmountYuan: 78000000000.0,
+      changePct: 0.45,
+      recent60ReturnPct: 1.0,
+      oneYearReturnPct: -12,
+      return1yPct: -12,
+      valuationPositionPct: 0.78,
+      shareChangePct5d: -1.2,
+      shareChangeValueYuan5d: -420000000,
+      coverageStatus: EtfTopicCoverageStatus.complete,
+      flowSourceLabel: '近5个交易日代表ETF份额',
+      rowBucket: EtfThemeFlowRow.outflow,
+      styleColumn: EtfTopicStyleColumn.coldBench,
+      score: 78,
+      representativeEtfs: <EtfFlowItem>[etf('512880')],
+    ),
+    EtfTopicSignal(
+      key: 'semiconductor_materials',
+      name: '半导体材料',
+      boardCode: 'BK1325',
+      sourceLabel: '行业板块',
+      mainNetFlowYuan: 495535200.0,
+      turnoverAmountYuan: 48000000000.0,
+      changePct: 2.71,
+      recent60ReturnPct: 6.2,
+      oneYearReturnPct: 92,
+      return1yPct: 92,
+      valuationPositionPct: 0.82,
+      shareChangePct5d: 1.0,
+      shareChangeValueYuan5d: 480000000,
+      coverageStatus: EtfTopicCoverageStatus.complete,
+      flowSourceLabel: '近5个交易日代表ETF份额',
+      rowBucket: EtfThemeFlowRow.inflow,
+      styleColumn: EtfTopicStyleColumn.highRichHandsome,
+      score: 75,
+      representativeEtfs: <EtfFlowItem>[etf('588200')],
+    ),
+    EtfTopicSignal(
+      key: 'game',
+      name: '动漫游戏',
+      boardCode: 'BK1046',
+      sourceLabel: '概念板块',
+      mainNetFlowYuan: -840000000.0,
+      turnoverAmountYuan: 33000000000.0,
+      changePct: -1.2,
+      recent60ReturnPct: -3.0,
+      oneYearReturnPct: 12,
+      return1yPct: 12,
+      valuationPositionPct: 0.25,
+      shareChangePct5d: -0.3,
+      shareChangeValueYuan5d: -60000000,
+      coverageStatus: EtfTopicCoverageStatus.complete,
+      flowSourceLabel: '近5个交易日代表ETF份额',
+      rowBucket: EtfThemeFlowRow.watch,
+      styleColumn: EtfTopicStyleColumn.potential,
+      score: 60,
+      representativeEtfs: const <EtfFlowItem>[],
+    ),
+  ];
+}
+
+Map<String, EtfShareFlowDisclosure> _sampleEtfShareDisclosures() {
+  return const <String, EtfShareFlowDisclosure>{
+    '588200': EtfShareFlowDisclosure(
+      disclosedAt: '2026-03-31',
+      purchaseSharesYi: 42,
+      redemptionSharesYi: 18,
+      endingSharesYi: 380,
+      endingNetAssetYi: 410,
+    ),
+    '512880': EtfShareFlowDisclosure(
+      disclosedAt: '2026-03-31',
+      purchaseSharesYi: 8,
+      redemptionSharesYi: 28,
+      endingSharesYi: 190,
+      endingNetAssetYi: 180,
+    ),
+    '588000': EtfShareFlowDisclosure(
+      disclosedAt: '2026-03-31',
+      purchaseSharesYi: 20,
+      redemptionSharesYi: 12,
+      endingSharesYi: 560,
+      endingNetAssetYi: 685,
+    ),
+  };
+}
+
+String _sampleEtfRunHtml() {
+  return '''
+<table><tbody>
+<tr><td><a>科创芯片</a><div>更新至04/30</div></td><td>000685</td><td>1200</td><td>6.37%</td><td>98.39%</td><td>1200</td><td>0%</td><td>138.73</td><td></td><td>8.8</td><td></td><td>指数分析</td></tr>
+<tr><td><a>中证半导</a><div>更新至04/30</div></td><td>931865</td><td>5200</td><td>3.40%</td><td>88.00%</td><td>5600</td><td>-7.00%</td><td>72</td><td>62.00%</td><td>6.1</td><td>58.00%</td><td>指数分析</td></tr>
+<tr><td><a>军工/航天</a><div>更新至04/30</div></td><td>399967</td><td>1800</td><td>2.20%</td><td>58.00%</td><td>1900</td><td>-5.00%</td><td>56</td><td>48.00%</td><td>4.2</td><td>52.00%</td><td>指数分析</td></tr>
+<tr><td><a>沪深300</a><div>更新至04/30</div></td><td>000300</td><td>4100</td><td>0.40%</td><td>18.00%</td><td>4700</td><td>-12.00%</td><td>13</td><td>46.00%</td><td>1.5</td><td>42.00%</td><td>指数分析</td></tr>
+<tr><td><a>证券公司</a><div>更新至04/30</div></td><td>399975</td><td>660</td><td>-1.20%</td><td>-12.00%</td><td>1000</td><td>-38.00%</td><td>22</td><td>74.00%</td><td>1.8</td><td>65.00%</td><td>指数分析</td></tr>
+<tr><td><a>中证机器人</a><div>更新至04/30</div></td><td>H30590</td><td>1600</td><td>1.40%</td><td>45.00%</td><td>1900</td><td>-15.00%</td><td>45</td><td>40.00%</td><td>3.6</td><td>38.00%</td><td>指数分析</td></tr>
+<tr><td><a>动漫游戏</a><div>更新至04/30</div></td><td>930901</td><td>900</td><td>-1.20%</td><td>12.00%</td><td>1250</td><td>-28.00%</td><td>38</td><td>32.00%</td><td>3.1</td><td>30.00%</td><td>指数分析</td></tr>
+</tbody></table>
+''';
+}
+
+Map<String, EtfRunIndexValuation> _sampleEtfIndexValuations() {
+  const chip = EtfRunIndexValuation(
+    name: '科创芯片',
+    code: '000685',
+    updatedLabel: '04/30',
+    changePct: 6.37,
+    return52WeekPct: 98.39,
+    distanceFromHighPct: 0,
+    pe: 138.73,
+    pb: 8.8,
+  );
+  const broad = EtfRunIndexValuation(
+    name: '沪深300',
+    code: '000300',
+    updatedLabel: '04/30',
+    changePct: 0.4,
+    return52WeekPct: 18,
+    distanceFromHighPct: -12,
+    pe: 13,
+    pePercentile: 0.46,
+    pb: 1.5,
+    pbPercentile: 0.42,
+  );
+  const broker = EtfRunIndexValuation(
+    name: '证券公司',
+    code: '399975',
+    updatedLabel: '04/30',
+    changePct: -1.2,
+    return52WeekPct: -12,
+    distanceFromHighPct: -38,
+    pe: 22,
+    pePercentile: 0.74,
+    pb: 1.8,
+    pbPercentile: 0.65,
+  );
+  const semiconductor = EtfRunIndexValuation(
+    name: '中证半导',
+    code: '931865',
+    updatedLabel: '04/30',
+    changePct: 3.4,
+    return52WeekPct: 88,
+    distanceFromHighPct: -7,
+    pe: 72,
+    pePercentile: 0.62,
+    pb: 6.1,
+    pbPercentile: 0.58,
+  );
+  const defense = EtfRunIndexValuation(
+    name: '军工/航天',
+    code: '399967',
+    updatedLabel: '04/30',
+    changePct: 2.2,
+    return52WeekPct: 58,
+    distanceFromHighPct: -5,
+    pe: 56,
+    pePercentile: 0.48,
+    pb: 4.2,
+    pbPercentile: 0.52,
+  );
+  const robot = EtfRunIndexValuation(
+    name: '中证机器人',
+    code: 'H30590',
+    updatedLabel: '04/30',
+    changePct: 1.4,
+    return52WeekPct: 45,
+    distanceFromHighPct: -15,
+    pe: 45,
+    pePercentile: 0.40,
+    pb: 3.6,
+    pbPercentile: 0.38,
+  );
+  const game = EtfRunIndexValuation(
+    name: '动漫游戏',
+    code: '930901',
+    updatedLabel: '04/30',
+    changePct: -1.2,
+    return52WeekPct: 12,
+    distanceFromHighPct: -28,
+    pe: 38,
+    pePercentile: 0.32,
+    pb: 3.1,
+    pbPercentile: 0.30,
+  );
+  return const <String, EtfRunIndexValuation>{
+    '000685': chip,
+    '科创芯片': chip,
+    '000300': broad,
+    '沪深300': broad,
+    '399975': broker,
+    '证券公司': broker,
+    '931865': semiconductor,
+    '中证半导': semiconductor,
+    '半导体': semiconductor,
+    '399967': defense,
+    '军工/航天': defense,
+    '中证军工': defense,
+    'H30590': robot,
+    '中证机器人': robot,
+    '机器人': robot,
+    '930901': game,
+    '动漫游戏': game,
+  };
 }
 
 FundSnapshot _mainlineFundSnapshot(List<FundNavPoint> history) {

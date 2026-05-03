@@ -42,6 +42,7 @@ dependencies:
   html: ^0.15.6
   crypto: ^3.0.7
   pointer_interceptor: ^0.10.1
+  webview_flutter: ^4.13.1
 
 dev_dependencies:
   flutter_test:

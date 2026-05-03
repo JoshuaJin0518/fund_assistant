@@ -2070,6 +2070,8 @@ class _FundsPageState extends State<FundsPage> {
 
 enum _FeatureTab { etfFlow, mainlineFund, goodFund }
 
+const String _goodFundUrl = 'https://sq.deepq.tech/star/';
+
 class FeaturesPage extends StatefulWidget {
   const FeaturesPage({
     super.key,
@@ -2088,29 +2090,7 @@ class FeaturesPage extends StatefulWidget {
 
 class _FeaturesPageState extends State<FeaturesPage> {
   _FeatureTab _tab = _FeatureTab.mainlineFund;
-  EtfFlowBucket _selectedEtfBucket = EtfFlowBucket.inflow;
-  late final TextEditingController _etfSearchController;
-  var _showAllEtfItems = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _etfSearchController = TextEditingController()
-      ..addListener(_handleEtfSearchChanged);
-  }
-
-  @override
-  void dispose() {
-    _etfSearchController.removeListener(_handleEtfSearchChanged);
-    _etfSearchController.dispose();
-    super.dispose();
-  }
-
-  void _handleEtfSearchChanged() {
-    if (mounted) {
-      setState(() {});
-    }
-  }
+  String? _selectedEtfTopicKey;
 
   void _setTab(_FeatureTab tab) {
     if (_tab == tab) {
@@ -2138,27 +2118,35 @@ class _FeaturesPageState extends State<FeaturesPage> {
   Widget _buildTabBar() {
     return _AppPanel(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-      child: Row(
-        children: <Widget>[
-          _FeatureTabButton(
-            label: 'ETF资金先知',
-            icon: Icons.bubble_chart_rounded,
-            selected: _tab == _FeatureTab.etfFlow,
-            onTap: () => _setTab(_FeatureTab.etfFlow),
-          ),
-          _FeatureTabButton(
-            label: '主线基金',
-            icon: Icons.route_rounded,
-            selected: _tab == _FeatureTab.mainlineFund,
-            onTap: () => _setTab(_FeatureTab.mainlineFund),
-          ),
-          _FeatureTabButton(
-            label: '真·好基',
-            icon: Icons.star_rounded,
-            selected: _tab == _FeatureTab.goodFund,
-            onTap: () => _setTab(_FeatureTab.goodFund),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 420;
+          return Row(
+            children: <Widget>[
+              _FeatureTabButton(
+                label: compact ? 'ETF' : 'ETF资金先知',
+                icon: Icons.bubble_chart_rounded,
+                selected: _tab == _FeatureTab.etfFlow,
+                compact: compact,
+                onTap: () => _setTab(_FeatureTab.etfFlow),
+              ),
+              _FeatureTabButton(
+                label: '主线基金',
+                icon: Icons.route_rounded,
+                selected: _tab == _FeatureTab.mainlineFund,
+                compact: compact,
+                onTap: () => _setTab(_FeatureTab.mainlineFund),
+              ),
+              _FeatureTabButton(
+                label: '真·好基',
+                icon: Icons.star_rounded,
+                selected: _tab == _FeatureTab.goodFund,
+                compact: compact,
+                onTap: () => _setTab(_FeatureTab.goodFund),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -2175,10 +2163,14 @@ class _FeaturesPageState extends State<FeaturesPage> {
             Expanded(
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(24),
-                child: ColoredBox(
-                  color: Colors.white,
-                  child: createIframeView('https://sq.deepq.tech/star/'),
-                ),
+                child: kIsWeb
+                    ? ColoredBox(
+                        color: Colors.white,
+                        child: createIframeView(_goodFundUrl),
+                      )
+                    : _canUseNativeGoodFundWebView()
+                    ? const _GoodFundWebView(url: _goodFundUrl)
+                    : const _GoodFundFallbackPanel(url: _goodFundUrl),
               ),
             ),
           ],
@@ -2193,21 +2185,10 @@ class _FeaturesPageState extends State<FeaturesPage> {
         if (_tab == _FeatureTab.etfFlow)
           _EtfFlowPage(
             controller: widget.controller,
-            selectedBucket: _selectedEtfBucket,
-            searchController: _etfSearchController,
-            showAllItems: _showAllEtfItems,
+            selectedTopicKey: _selectedEtfTopicKey,
             onRefresh: _refreshEtfFlow,
-            onBucketChanged: (bucket) {
-              setState(() {
-                _selectedEtfBucket = bucket;
-                _showAllEtfItems = false;
-              });
-            },
-            onToggleShowAll: () {
-              setState(() {
-                _showAllEtfItems = !_showAllEtfItems;
-              });
-            },
+            onTopicSelected: (signal) =>
+                setState(() => _selectedEtfTopicKey = signal.key),
           )
         else
           _MainlineFundPage(
@@ -2219,18 +2200,215 @@ class _FeaturesPageState extends State<FeaturesPage> {
   }
 }
 
+bool _canUseNativeGoodFundWebView() {
+  return WebViewPlatform.instance != null;
+}
+
+class _GoodFundWebView extends StatefulWidget {
+  const _GoodFundWebView({required this.url});
+
+  final String url;
+
+  @override
+  State<_GoodFundWebView> createState() => _GoodFundWebViewState();
+}
+
+class _GoodFundWebViewState extends State<_GoodFundWebView> {
+  late final WebViewController _controller;
+  var _progress = 0;
+  var _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(Colors.white)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onProgress: (progress) {
+            if (mounted) {
+              setState(() => _progress = progress);
+            }
+          },
+          onPageStarted: (_) {
+            if (mounted) {
+              setState(() {
+                _failed = false;
+                _progress = 0;
+              });
+            }
+          },
+          onPageFinished: (_) {
+            if (mounted) {
+              setState(() => _progress = 100);
+            }
+          },
+          onWebResourceError: (_) {
+            if (mounted) {
+              setState(() => _failed = true);
+            }
+          },
+        ),
+      )
+      ..loadRequest(Uri.parse(widget.url));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    if (_failed) {
+      return ColoredBox(
+        color: palette.surface,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    Icons.wifi_off_rounded,
+                    color: palette.textTertiary,
+                    size: 42,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '真·好基加载失败',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '可能是网络或目标站点限制内嵌访问，可以刷新或临时用浏览器打开。',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: palette.textTertiary,
+                      height: 1.55,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    alignment: WrapAlignment.center,
+                    children: <Widget>[
+                      FilledButton.icon(
+                        onPressed: () {
+                          setState(() {
+                            _failed = false;
+                            _progress = 0;
+                          });
+                          unawaited(_controller.reload());
+                        },
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: const Text('重新加载'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          unawaited(_openSource(context, widget.url));
+                        },
+                        icon: const Icon(Icons.open_in_new_rounded),
+                        label: const Text('浏览器打开'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return Stack(
+      children: <Widget>[
+        WebViewWidget(controller: _controller),
+        if (_progress < 100)
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            child: LinearProgressIndicator(value: _progress / 100),
+          ),
+      ],
+    );
+  }
+}
+
+class _GoodFundFallbackPanel extends StatelessWidget {
+  const _GoodFundFallbackPanel({required this.url});
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return ColoredBox(
+      color: palette.surface,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.open_in_browser_rounded,
+                  color: palette.accentStrong,
+                  size: 42,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  '当前平台暂不支持内嵌真·好基',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '手机 App 会在这里直接打开内嵌页面；当前运行环境没有 WebView 能力。',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: palette.textTertiary,
+                    height: 1.55,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () {
+                    unawaited(_openSource(context, url));
+                  },
+                  icon: const Icon(Icons.open_in_new_rounded),
+                  label: const Text('浏览器打开'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _FeatureTabButton extends StatelessWidget {
   const _FeatureTabButton({
     required this.label,
     required this.icon,
     required this.selected,
     required this.onTap,
+    this.compact = false,
   });
 
   final String label;
   final IconData icon;
   final bool selected;
   final VoidCallback onTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -2241,7 +2419,10 @@ class _FeatureTabButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 4 : 8,
+            vertical: compact ? 10 : 12,
+          ),
           decoration: BoxDecoration(
             color: selected ? palette.selectedSurface : Colors.transparent,
             borderRadius: BorderRadius.circular(16),
@@ -2274,25 +2455,20 @@ class _FeatureTabButton extends StatelessWidget {
 class _EtfFlowPage extends StatelessWidget {
   const _EtfFlowPage({
     required this.controller,
-    required this.selectedBucket,
-    required this.searchController,
-    required this.showAllItems,
+    required this.selectedTopicKey,
     required this.onRefresh,
-    required this.onBucketChanged,
-    required this.onToggleShowAll,
+    required this.onTopicSelected,
   });
 
   final AppController controller;
-  final EtfFlowBucket selectedBucket;
-  final TextEditingController searchController;
-  final bool showAllItems;
+  final String? selectedTopicKey;
   final VoidCallback onRefresh;
-  final ValueChanged<EtfFlowBucket> onBucketChanged;
-  final VoidCallback onToggleShowAll;
+  final ValueChanged<EtfTopicSignal> onTopicSelected;
 
   @override
   Widget build(BuildContext context) {
     final summary = controller.etfFlowSummary;
+    final selectedTopic = _resolveSelectedEtfTopic(summary, selectedTopicKey);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -2310,46 +2486,83 @@ class _EtfFlowPage extends StatelessWidget {
           _EmptyState(
             icon: Icons.bubble_chart_rounded,
             title: 'ETF资金先知',
-            subtitle: '点击刷新后，会拉取全市场场内ETF实时资金流，生成方向排行和五类矩阵。',
+            subtitle: '点击刷新后，会拉取全市场场内ETF实时资金流，生成方向排行和主题矩阵。',
             actionLabel: '刷新ETF资金',
             onAction: onRefresh,
           )
         else ...<Widget>[
-          const _SectionLabel('全市场概览'),
-          _EtfFlowOverview(summary: summary),
-          const SizedBox(height: 14),
-          const _SectionLabel('方向排行'),
-          _EtfThemeRankPanel(themes: summary.themes),
-          const SizedBox(height: 18),
-          const _SectionLabel('趋势矩阵'),
-          _EtfTrendMatrixPanel(summary: summary),
-          const SizedBox(height: 18),
-          const _SectionLabel('五类矩阵'),
-          _EtfBucketMatrix(
+          const _SectionLabel('题材资金流向矩阵'),
+          _EtfTrendMatrixPanel(
             summary: summary,
-            selectedBucket: selectedBucket,
-            onChanged: onBucketChanged,
-          ),
-          const SizedBox(height: 12),
-          _EtfFlowSearchField(controller: searchController),
-          const SizedBox(height: 12),
-          _EtfBucketDetailPanel(
-            summary: summary,
-            selectedBucket: selectedBucket,
-            query: searchController.text,
-            showAllItems: showAllItems,
-            onToggleShowAll: onToggleShowAll,
+            selectedTopicKey: selectedTopic?.key,
+            onTopicSelected: onTopicSelected,
           ),
           const SizedBox(height: 18),
-          const _SectionLabel('规则/AI解读'),
-          _EtfDigestPanel(
-            summary: summary,
-            aiState: controller.etfFlowAiDigestState,
+          const _SectionLabel('题材气泡图'),
+          _EtfTopicBubblePanel(
+            signals: summary.topicSignals,
+            selectedTopicKey: selectedTopic?.key,
+            onTopicSelected: onTopicSelected,
+          ),
+          const SizedBox(height: 18),
+          const _SectionLabel('热门40数据对照'),
+          _EtfTopicDataPanel(
+            signals: summary.topicSignals,
+            selectedTopicKey: selectedTopic?.key,
+            onTopicSelected: onTopicSelected,
+          ),
+          const SizedBox(height: 18),
+          const _SectionLabel('题材说明'),
+          _EtfTopicDetailPanel(
+            signal: selectedTopic,
+            fallbackSignals: summary.topicSignals,
           ),
         ],
       ],
     );
   }
+}
+
+EtfTopicSignal? _resolveSelectedEtfTopic(
+  EtfFlowSnapshotSummary? summary,
+  String? selectedTopicKey,
+) {
+  final signals = summary?.topicSignals ?? const <EtfTopicSignal>[];
+  if (signals.isEmpty) {
+    return null;
+  }
+  for (final signal in signals) {
+    if (signal.key == selectedTopicKey) {
+      return signal;
+    }
+  }
+  final inflowSignals =
+      signals
+          .where(
+            (signal) =>
+                signal.coverageStatus == EtfTopicCoverageStatus.complete &&
+                signal.valuationPositionPct != null &&
+                signal.return1yPct != null &&
+                signal.rowBucket == EtfThemeFlowRow.inflow,
+          )
+          .toList()
+        ..sort(
+          (left, right) =>
+              right.mainNetFlowYuan.compareTo(left.mainNetFlowYuan),
+        );
+  final matrixSignals = signals
+      .where(
+        (signal) =>
+            signal.coverageStatus == EtfTopicCoverageStatus.complete &&
+            signal.valuationPositionPct != null &&
+            signal.return1yPct != null,
+      )
+      .toList();
+  return inflowSignals.isNotEmpty
+      ? inflowSignals.first
+      : matrixSignals.isNotEmpty
+      ? matrixSignals.first
+      : signals.first;
 }
 
 class _EtfFlowHeader extends StatelessWidget {
@@ -2367,7 +2580,6 @@ class _EtfFlowHeader extends StatelessWidget {
         : summary == null
         ? 'ETF资金矩阵 · 待刷新'
         : 'ETF资金矩阵 · ${formatCnDateTime(summary.updatedAt.toLocal())}';
-    final quality = summary?.dataQuality ?? DataQuality.partial;
     return _AppPanel(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
@@ -2393,14 +2605,19 @@ class _EtfFlowHeader extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   summary == null
-                      ? '东方财富 push2 · 场内ETF'
-                      : '${dataQualityLabel(quality)} · ${summary.sourceStatuses.isEmpty ? '规则引擎可用' : summary.sourceStatuses.last.message}',
+                      ? '东方财富行业/概念板块资金 · ETF代表产品'
+                      : _etfSourceStatusHeadline(summary),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(
                     context,
                   ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
                 ),
+                if (summary != null &&
+                    summary.sourceStatuses.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 8),
+                  _EtfSourceStatusStrip(statuses: summary.sourceStatuses),
+                ],
               ],
             ),
           ),
@@ -2422,6 +2639,94 @@ class _EtfFlowHeader extends StatelessWidget {
   }
 }
 
+class _EtfSourceStatusStrip extends StatelessWidget {
+  const _EtfSourceStatusStrip({required this.statuses});
+
+  final List<SourceStatus> statuses;
+
+  @override
+  Widget build(BuildContext context) {
+    final sourceStatuses = _etfCoreSourceStatuses(statuses);
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: sourceStatuses.map((status) {
+        final color = _dataQualityColor(status.quality);
+        return Tooltip(
+          message: status.message,
+          child: _Badge(
+            text:
+                '${_etfSourceShortLabel(status)} · ${dataQualityLabel(status.quality)}',
+            background: color.withValues(alpha: 0.11),
+            foreground: color,
+          ),
+        );
+      }).toList(),
+    );
+  }
+}
+
+String _etfSourceStatusHeadline(EtfFlowSnapshotSummary summary) {
+  final statuses = _etfCoreSourceStatuses(summary.sourceStatuses);
+  if (statuses.isEmpty) {
+    return '${dataQualityLabel(summary.dataQuality)} · 规则引擎可用';
+  }
+  final sourceText = statuses
+      .map(
+        (status) =>
+            '${_etfSourceShortLabel(status)}${_dataQualityShortLabel(status.quality)}',
+      )
+      .join(' · ');
+  return '${dataQualityLabel(summary.dataQuality)} · $sourceText';
+}
+
+List<SourceStatus> _etfCoreSourceStatuses(List<SourceStatus> statuses) {
+  const order = <String>[
+    'eastmoney_etf_realtime',
+    'eastmoney_fund_share_flow',
+    'etf_run_index_valuation',
+    'eastmoney_topic_board_flow',
+  ];
+  final result = <SourceStatus>[];
+  for (final id in order) {
+    for (final status in statuses) {
+      if (status.id == id) {
+        result.add(status);
+        break;
+      }
+    }
+  }
+  return result;
+}
+
+String _etfSourceShortLabel(SourceStatus status) {
+  switch (status.id) {
+    case 'eastmoney_etf_realtime':
+      return 'ETF代表';
+    case 'eastmoney_fund_share_flow':
+      return '份额流向';
+    case 'etf_run_index_valuation':
+      return '位置热度';
+    case 'eastmoney_topic_board_flow':
+      return '题材资金';
+  }
+  return status.label;
+}
+
+String _dataQualityShortLabel(DataQuality quality) {
+  switch (quality) {
+    case DataQuality.complete:
+      return '正常';
+    case DataQuality.partial:
+      return '部分覆盖';
+    case DataQuality.degraded:
+      return '降级';
+    case DataQuality.unavailable:
+      return '不可用';
+  }
+}
+
+// ignore: unused_element
 class _EtfFlowOverview extends StatelessWidget {
   const _EtfFlowOverview({required this.summary});
 
@@ -2498,43 +2803,268 @@ class _EtfOverviewMetric {
   final Color? color;
 }
 
+// ignore: unused_element
 class _EtfThemeRankPanel extends StatelessWidget {
-  const _EtfThemeRankPanel({required this.themes});
+  const _EtfThemeRankPanel({required this.signals, required this.mode});
 
-  final List<EtfThemeFlow> themes;
+  final List<EtfThemeSignal> signals;
+  final EtfFlowMode mode;
 
   @override
   Widget build(BuildContext context) {
     final palette = _paletteOf(context);
-    final maxAbsNetFlow = themes.fold<double>(
+    final rankedGroups = _buildEtfRankGroups(signals, mode);
+    final maxAbsValue = rankedGroups.fold<double>(
       0,
-      (maxValue, theme) => math.max(maxValue, theme.netFlow.abs()),
+      (maxValue, group) => math.max(maxValue, group.progressValue(mode).abs()),
     );
     return _AppPanel(
-      child: themes.isEmpty
+      child: rankedGroups.isEmpty
           ? Text('暂无方向排行。', style: TextStyle(color: palette.textTertiary))
           : Column(
-              children: themes.take(8).map((theme) {
-                return _EtfThemeRow(theme: theme, maxAbsNetFlow: maxAbsNetFlow);
+              children: rankedGroups.take(8).map((group) {
+                return _EtfThemeRow(
+                  group: group,
+                  mode: mode,
+                  maxAbsValue: maxAbsValue,
+                );
               }).toList(),
             ),
     );
   }
 }
 
-class _EtfThemeRow extends StatelessWidget {
-  const _EtfThemeRow({required this.theme, required this.maxAbsNetFlow});
+class _EtfRankGroup {
+  const _EtfRankGroup({
+    required this.key,
+    required this.label,
+    required this.signals,
+    required this.turnoverAmount,
+    required this.intradayMainNetFlow,
+    required this.shareFlowValueYi,
+    required this.estimatedShareChange,
+    required this.confidence,
+    required this.heatPercentile,
+    required this.representativeEtfs,
+  });
 
-  final EtfThemeFlow theme;
-  final double maxAbsNetFlow;
+  final String key;
+  final String label;
+  final List<EtfThemeSignal> signals;
+  final double turnoverAmount;
+  final double intradayMainNetFlow;
+  final double? shareFlowValueYi;
+  final double estimatedShareChange;
+  final double confidence;
+  final double? heatPercentile;
+  final List<EtfFlowItem> representativeEtfs;
+
+  double sortValue(EtfFlowMode mode) {
+    switch (mode) {
+      case EtfFlowMode.shareFlow:
+        return shareFlowValueYi ?? estimatedShareChange / 100000000;
+      case EtfFlowMode.intradayMainFlow:
+        return intradayMainNetFlow;
+    }
+  }
+
+  double progressValue(EtfFlowMode mode) => sortValue(mode);
+}
+
+List<_EtfRankGroup> _buildEtfRankGroups(
+  List<EtfThemeSignal> signals,
+  EtfFlowMode mode,
+) {
+  final grouped = <String, List<EtfThemeSignal>>{};
+  for (final signal in signals) {
+    final groupKey = _etfRankGroupKey(signal.themeKey);
+    if (groupKey == null) {
+      continue;
+    }
+    grouped.putIfAbsent(groupKey, () => <EtfThemeSignal>[]).add(signal);
+  }
+
+  final groups = <_EtfRankGroup>[];
+  for (final entry in grouped.entries) {
+    final groupSignals = entry.value;
+    if (groupSignals.isEmpty) {
+      continue;
+    }
+    var turnover = 0.0;
+    var intradayFlow = 0.0;
+    var estimatedShareChange = 0.0;
+    var confidenceWeighted = 0.0;
+    var heatWeighted = 0.0;
+    var heatWeight = 0.0;
+    var totalWeight = 0.0;
+    var disclosedShareFlowYi = 0.0;
+    var disclosedCount = 0;
+    final representatives = <EtfFlowItem>[];
+
+    for (final signal in groupSignals) {
+      final weight = math.max(signal.turnoverAmount, 1);
+      turnover += signal.turnoverAmount;
+      intradayFlow += signal.intradayMainNetFlow;
+      estimatedShareChange += signal.estimatedShareChange;
+      confidenceWeighted += signal.confidence * weight;
+      totalWeight += weight;
+      if (signal.heatPercentile != null) {
+        heatWeighted += signal.heatPercentile! * weight;
+        heatWeight += weight;
+      }
+      if (signal.disclosedNetShareFlowYi != null) {
+        disclosedShareFlowYi += signal.disclosedNetShareFlowYi!;
+        disclosedCount += 1;
+      }
+      representatives.addAll(signal.representativeEtfs);
+    }
+    representatives.sort((left, right) {
+      final flowCompare = (right.intradayMainNetFlow ?? 0).compareTo(
+        left.intradayMainNetFlow ?? 0,
+      );
+      if (flowCompare != 0) {
+        return flowCompare;
+      }
+      return (right.turnoverAmount ?? 0).compareTo(left.turnoverAmount ?? 0);
+    });
+    final seenCodes = <String>{};
+    final uniqueRepresentatives = <EtfFlowItem>[];
+    for (final item in representatives) {
+      if (seenCodes.add(item.code)) {
+        uniqueRepresentatives.add(item);
+      }
+      if (uniqueRepresentatives.length >= 4) {
+        break;
+      }
+    }
+    groups.add(
+      _EtfRankGroup(
+        key: entry.key,
+        label: _etfRankGroupLabel(entry.key),
+        signals: groupSignals,
+        turnoverAmount: turnover,
+        intradayMainNetFlow: intradayFlow,
+        shareFlowValueYi: disclosedCount == 0 ? null : disclosedShareFlowYi,
+        estimatedShareChange: estimatedShareChange,
+        confidence: totalWeight <= 0 ? 0 : confidenceWeighted / totalWeight,
+        heatPercentile: heatWeight <= 0 ? null : heatWeighted / heatWeight,
+        representativeEtfs: uniqueRepresentatives,
+      ),
+    );
+  }
+  groups.sort((left, right) => _compareEtfRankGroups(left, right, mode));
+  return groups;
+}
+
+String? _etfRankGroupKey(String themeKey) {
+  switch (themeKey) {
+    case 'star_growth':
+    case 'ai_tech':
+      return 'tech_ai';
+    case 'semiconductor':
+    case 'star_chip':
+      return 'semiconductor_chip';
+    case 'defense':
+      return 'defense_space';
+    case 'commodity':
+      return 'commodity';
+    case 'coal':
+      return 'coal';
+    case 'dividend':
+      return 'dividend';
+    case 'storage':
+      return 'storage';
+    case 'communication':
+      return 'communication';
+    case 'bank':
+      return 'bank';
+    case 'broker':
+      return 'broker';
+    case 'robot':
+      return 'robot';
+    case 'game':
+      return 'game';
+    case 'medicine':
+      return 'medicine';
+    case 'consumer':
+      return 'consumer';
+  }
+  return null;
+}
+
+String _etfRankGroupLabel(String key) {
+  switch (key) {
+    case 'tech_ai':
+      return '科技/AI';
+    case 'semiconductor_chip':
+      return '半导体/芯片';
+    case 'defense_space':
+      return '军工/商业航天';
+    case 'commodity':
+      return '商品';
+    case 'coal':
+      return '煤炭';
+    case 'dividend':
+      return '红利';
+    case 'storage':
+      return '储能';
+    case 'communication':
+      return '通信';
+    case 'bank':
+      return '银行';
+    case 'broker':
+      return '证券';
+    case 'robot':
+      return '机器人';
+    case 'game':
+      return '游戏';
+    case 'medicine':
+      return '医药';
+    case 'consumer':
+      return '消费';
+  }
+  return key;
+}
+
+int _compareEtfRankGroups(
+  _EtfRankGroup left,
+  _EtfRankGroup right,
+  EtfFlowMode mode,
+) {
+  final flowCompare = right.sortValue(mode).compareTo(left.sortValue(mode));
+  if (flowCompare != 0) {
+    return flowCompare;
+  }
+  final turnoverCompare = right.turnoverAmount.compareTo(left.turnoverAmount);
+  if (turnoverCompare != 0) {
+    return turnoverCompare;
+  }
+  return right.confidence.compareTo(left.confidence);
+}
+
+class _EtfThemeRow extends StatelessWidget {
+  const _EtfThemeRow({
+    required this.group,
+    required this.mode,
+    required this.maxAbsValue,
+  });
+
+  final _EtfRankGroup group;
+  final EtfFlowMode mode;
+  final double maxAbsValue;
 
   @override
   Widget build(BuildContext context) {
     final palette = _paletteOf(context);
-    final netFlowColor = _changeColorFor(context, theme.netFlow);
-    final progress = maxAbsNetFlow <= 0
+    final activeValue = group.progressValue(mode);
+    final flowColor = _changeColorFor(context, activeValue);
+    final progress = maxAbsValue <= 0
         ? 0.04
-        : (theme.netFlow.abs() / maxAbsNetFlow).clamp(0.04, 1.0);
+        : (activeValue.abs() / maxAbsValue).clamp(0.04, 1.0);
+    final representatives = group.representativeEtfs
+        .take(3)
+        .map((item) => item.name)
+        .join('、');
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 9),
       child: Column(
@@ -2544,16 +3074,16 @@ class _EtfThemeRow extends StatelessWidget {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  theme.themeName,
+                  group.label,
                   style: Theme.of(
                     context,
                   ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
               Text(
-                _moneyAmountText(theme.netFlow, signed: true),
+                _etfThemeRankMetricText(group, mode),
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: netFlowColor,
+                  color: flowColor,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -2566,12 +3096,12 @@ class _EtfThemeRow extends StatelessWidget {
               minHeight: 6,
               value: progress,
               backgroundColor: palette.surfaceAlt,
-              valueColor: AlwaysStoppedAnimation<Color>(netFlowColor),
+              valueColor: AlwaysStoppedAnimation<Color>(flowColor),
             ),
           ),
           const SizedBox(height: 6),
           Text(
-            '${theme.etfCount}只 · 成交${_moneyAmountText(theme.turnoverAmount)} · 上涨${(theme.risingRatio * 100).toStringAsFixed(0)}% · ${theme.representativeEtfs.take(3).join('、')}',
+            _etfThemeRankSubtitle(group, representatives),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: Theme.of(
@@ -2584,37 +3114,196 @@ class _EtfThemeRow extends StatelessWidget {
   }
 }
 
-class _EtfTrendMatrixPanel extends StatelessWidget {
-  const _EtfTrendMatrixPanel({required this.summary});
+String _etfThemeRankSubtitle(_EtfRankGroup group, String representatives) {
+  final parts = <String>[
+    '成交${_moneyAmountText(group.turnoverAmount)}',
+    if (group.heatPercentile != null)
+      '热度${_nullablePercentText(group.heatPercentile)}',
+    '置信${(group.confidence * 100).toStringAsFixed(0)}%',
+    if (representatives.trim().isNotEmpty) representatives,
+  ];
+  return parts.join(' · ');
+}
 
-  final EtfFlowSnapshotSummary summary;
+String _etfThemeRankMetricText(_EtfRankGroup group, EtfFlowMode mode) {
+  final confidence = '置信${(group.confidence * 100).toStringAsFixed(0)}%';
+  switch (mode) {
+    case EtfFlowMode.shareFlow:
+      if (group.shareFlowValueYi != null) {
+        return '申赎${_signedUnitText(group.shareFlowValueYi!, '亿份')} · $confidence';
+      }
+      return '估算${_signedUnitText(group.estimatedShareChange / 100000000, '亿份')} · $confidence';
+    case EtfFlowMode.intradayMainFlow:
+      return '净流${_moneyAmountText(group.intradayMainNetFlow, signed: true)}';
+  }
+}
+
+String _signedUnitText(double value, String unit, {int digits = 1}) {
+  final prefix = value >= 0 ? '+' : '';
+  return '$prefix${value.toStringAsFixed(digits)}$unit';
+}
+
+// ignore: unused_element
+class _EtfFlowModeControl extends StatelessWidget {
+  const _EtfFlowModeControl({
+    required this.selectedMode,
+    required this.onChanged,
+  });
+
+  final EtfFlowMode selectedMode;
+  final ValueChanged<EtfFlowMode> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    final columns = _etfTrendColumns();
-    final rows = _etfTrendRows(summary);
+    final palette = _paletteOf(context);
     return _AppPanel(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        children: <Widget>[
-          _EtfTrendMatrixHeader(columns: columns),
-          const SizedBox(height: 1),
-          ...rows.map((row) {
-            return Padding(
-              padding: const EdgeInsets.only(top: 1),
-              child: _EtfTrendMatrixRow(row: row, columns: columns),
-            );
-          }),
-        ],
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 520;
+          return Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              SizedBox(
+                width: compact ? constraints.maxWidth : 220,
+                child: _GlassSelect<EtfFlowMode>(
+                  selectedValue: selectedMode,
+                  menuWidth: 220,
+                  menuKey: const ValueKey('etfFlowModeMenu'),
+                  items: etfFlowModeOrder
+                      .map(
+                        (mode) => _GlassSelectionItem<EtfFlowMode>(
+                          value: mode,
+                          label: etfFlowModeLabel(mode),
+                        ),
+                      )
+                      .toList(),
+                  onSelected: onChanged,
+                  triggerBuilder:
+                      (context, selectedItem, menuOpen, toggleMenu) {
+                        return Semantics(
+                          button: true,
+                          label: '资金口径',
+                          child: GestureDetector(
+                            key: const ValueKey('etfFlowModeButton'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: toggleMenu,
+                            child: _MetaPill(
+                              icon: menuOpen
+                                  ? Icons.keyboard_arrow_up_rounded
+                                  : Icons.account_tree_rounded,
+                              text: '资金口径 · ${selectedItem.label}',
+                              foreground: palette.textSecondary,
+                              background: palette.surfaceAlt,
+                            ),
+                          ),
+                        );
+                      },
+                ),
+              ),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: compact ? constraints.maxWidth : 520,
+                ),
+                child: Text(
+                  etfFlowModeDescription(selectedMode),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: palette.textTertiary,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 }
 
-class _EtfTrendMatrixHeader extends StatelessWidget {
-  const _EtfTrendMatrixHeader({required this.columns});
+const double _etfMatrixSideWidth = 70;
+const double _etfMatrixColumnMinWidth = 150;
+const double _etfMatrixGap = 1;
+const double _etfMatrixMinWidth =
+    _etfMatrixSideWidth + _etfMatrixGap + _etfMatrixColumnMinWidth * 4;
 
-  final List<_EtfTrendColumn> columns;
+class _EtfTrendMatrixPanel extends StatelessWidget {
+  const _EtfTrendMatrixPanel({
+    required this.summary,
+    required this.selectedTopicKey,
+    required this.onTopicSelected,
+  });
+
+  final EtfFlowSnapshotSummary summary;
+  final String? selectedTopicKey;
+  final ValueChanged<EtfTopicSignal> onTopicSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return _DarkEtfPanel(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = math.max(constraints.maxWidth, _etfMatrixMinWidth);
+          return SingleChildScrollView(
+            key: const ValueKey('etfTopicMatrixScroll'),
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: width,
+              child: Column(
+                children: <Widget>[
+                  const _EtfTrendMatrixHeader(),
+                  const SizedBox(height: _etfMatrixGap),
+                  ...etfThemeFlowRowOrder.map((row) {
+                    return Padding(
+                      padding: const EdgeInsets.only(top: _etfMatrixGap),
+                      child: _EtfTrendMatrixRow(
+                        summary: summary,
+                        row: row,
+                        selectedTopicKey: selectedTopicKey,
+                        onTopicSelected: onTopicSelected,
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _DarkEtfPanel extends StatelessWidget {
+  const _DarkEtfPanel({
+    required this.child,
+    this.padding = const EdgeInsets.all(12),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: const Color(0xFF171229),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _EtfTrendMatrixHeader extends StatelessWidget {
+  const _EtfTrendMatrixHeader();
 
   @override
   Widget build(BuildContext context) {
@@ -2623,15 +3312,15 @@ class _EtfTrendMatrixHeader extends StatelessWidget {
       children: <Widget>[
         _EtfMatrixHeaderCell(
           text: '流向',
-          width: 58,
+          width: _etfMatrixSideWidth,
           color: palette.textSecondary,
         ),
-        const SizedBox(width: 1),
-        ...columns.map((column) {
+        const SizedBox(width: _etfMatrixGap),
+        ...etfTopicStyleColumnOrder.map((column) {
           return Expanded(
             child: _EtfMatrixHeaderCell(
-              text: column.label,
-              color: column.color,
+              text: etfTopicStyleColumnLabel(column),
+              color: _etfTrendColumnColor(column),
             ),
           );
         }),
@@ -2641,10 +3330,17 @@ class _EtfTrendMatrixHeader extends StatelessWidget {
 }
 
 class _EtfTrendMatrixRow extends StatelessWidget {
-  const _EtfTrendMatrixRow({required this.row, required this.columns});
+  const _EtfTrendMatrixRow({
+    required this.summary,
+    required this.row,
+    required this.selectedTopicKey,
+    required this.onTopicSelected,
+  });
 
-  final _EtfTrendRow row;
-  final List<_EtfTrendColumn> columns;
+  final EtfFlowSnapshotSummary summary;
+  final EtfThemeFlowRow row;
+  final String? selectedTopicKey;
+  final ValueChanged<EtfTopicSignal> onTopicSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -2653,13 +3349,15 @@ class _EtfTrendMatrixRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           _EtfMatrixSideCell(row: row),
-          const SizedBox(width: 1),
-          ...columns.map((column) {
+          const SizedBox(width: _etfMatrixGap),
+          ...etfTopicStyleColumnOrder.map((column) {
             return Expanded(
               child: _EtfTrendMatrixCell(
                 column: column,
                 row: row,
-                items: row.itemsByColumn[column.kind] ?? const <EtfFlowItem>[],
+                selectedTopicKey: selectedTopicKey,
+                signals: summary.topicSignalsForCell(row, column),
+                onTopicSelected: onTopicSelected,
               ),
             );
           }),
@@ -2709,20 +3407,21 @@ class _EtfMatrixHeaderCell extends StatelessWidget {
 class _EtfMatrixSideCell extends StatelessWidget {
   const _EtfMatrixSideCell({required this.row});
 
-  final _EtfTrendRow row;
+  final EtfThemeFlowRow row;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 58,
+      width: _etfMatrixSideWidth,
       child: Container(
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: row.color,
+          color: _etfTrendRowColor(row),
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(
-          row.label,
+          etfTopicFlowRowLabel(row),
+          textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
             color: Colors.white,
             fontWeight: FontWeight.w900,
@@ -2737,263 +3436,395 @@ class _EtfTrendMatrixCell extends StatelessWidget {
   const _EtfTrendMatrixCell({
     required this.column,
     required this.row,
-    required this.items,
+    required this.signals,
+    required this.selectedTopicKey,
+    required this.onTopicSelected,
   });
 
-  final _EtfTrendColumn column;
-  final _EtfTrendRow row;
-  final List<EtfFlowItem> items;
+  final EtfTopicStyleColumn column;
+  final EtfThemeFlowRow row;
+  final List<EtfTopicSignal> signals;
+  final String? selectedTopicKey;
+  final ValueChanged<EtfTopicSignal> onTopicSelected;
 
   @override
   Widget build(BuildContext context) {
-    final palette = _paletteOf(context);
-    final visibleItems = items.take(4).toList();
+    final visibleSignals = signals.take(6).toList();
+    final extraCount = signals.length - visibleSignals.length;
+    final rowColor = _etfTrendRowColor(row);
+    final columnColor = _etfTrendColumnColor(column);
+    final hasSignals = signals.isNotEmpty;
     return Container(
-      constraints: const BoxConstraints(minHeight: 86),
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+      constraints: const BoxConstraints(minHeight: 112),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: BoxDecoration(
-        color: Color.alphaBlend(
-          row.color.withValues(alpha: 0.16),
-          column.color.withValues(alpha: 0.18),
-        ),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: palette.border.withValues(alpha: 0.35)),
+        color: hasSignals
+            ? Color.alphaBlend(
+                rowColor.withValues(alpha: 0.24),
+                columnColor.withValues(alpha: 0.22),
+              )
+            : Colors.white.withValues(alpha: 0.045),
+        borderRadius: BorderRadius.circular(3),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
       ),
-      child: visibleItems.isEmpty
+      child: visibleSignals.isEmpty
           ? Center(
               child: Text(
                 '-',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: palette.textTertiary,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  color: Colors.white.withValues(alpha: 0.34),
                   fontWeight: FontWeight.w700,
                 ),
               ),
             )
           : Column(
               mainAxisAlignment: MainAxisAlignment.center,
-              children: visibleItems.map((item) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Text(
-                    _compactEtfDisplayName(item.name),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: palette.textPrimary,
+              children: <Widget>[
+                ...visibleSignals.map((signal) {
+                  final selected = signal.key == selectedTopicKey;
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: InkWell(
+                      onTap: () => onTopicSelected(signal),
+                      borderRadius: BorderRadius.circular(4),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? Colors.white.withValues(alpha: 0.16)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          signal.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w900,
+                              ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+                if (extraCount > 0)
+                  Text(
+                    '+$extraCount',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: Colors.white.withValues(alpha: 0.70),
                       fontWeight: FontWeight.w800,
                     ),
                   ),
-                );
-              }).toList(),
+              ],
             ),
     );
   }
 }
 
-enum _EtfTrendColumnKind { highMomentum, newForce, potential, highDivergence }
+Color _etfTrendRowColor(EtfThemeFlowRow row) {
+  switch (row) {
+    case EtfThemeFlowRow.inflow:
+      return const Color(0xFFE94B3E);
+    case EtfThemeFlowRow.watch:
+      return const Color(0xFF94A3B8);
+    case EtfThemeFlowRow.outflow:
+      return const Color(0xFF22C55E);
+  }
+}
 
-class _EtfTrendColumn {
-  const _EtfTrendColumn({
-    required this.kind,
-    required this.label,
-    required this.color,
+Color _etfTrendColumnColor(Object column) {
+  switch (column) {
+    case EtfTopicStyleColumn.highRichHandsome:
+      return const Color(0xFFE94B3E);
+    case EtfTopicStyleColumn.newPower:
+      return const Color(0xFFF59E0B);
+    case EtfTopicStyleColumn.potential:
+      return const Color(0xFFEAB308);
+    case EtfTopicStyleColumn.coldBench:
+      return const Color(0xFF22C55E);
+    case EtfThemeMatrixColumn.highValuationHighHeat:
+      return const Color(0xFFE94B3E);
+    case EtfThemeMatrixColumn.heatRelay:
+      return const Color(0xFFF59E0B);
+    case EtfThemeMatrixColumn.lowValuationPotential:
+      return const Color(0xFFEAB308);
+    case EtfThemeMatrixColumn.highValuationLowHeat:
+      return const Color(0xFF22C55E);
+  }
+  return const Color(0xFF64748B);
+}
+
+int _topicFlowSortOrder(EtfThemeFlowRow row) {
+  switch (row) {
+    case EtfThemeFlowRow.inflow:
+      return 0;
+    case EtfThemeFlowRow.watch:
+      return 1;
+    case EtfThemeFlowRow.outflow:
+      return 2;
+  }
+}
+
+class _EtfTopicBubblePanel extends StatelessWidget {
+  const _EtfTopicBubblePanel({
+    required this.signals,
+    required this.selectedTopicKey,
+    required this.onTopicSelected,
   });
 
-  final _EtfTrendColumnKind kind;
-  final String label;
-  final Color color;
-}
-
-class _EtfTrendRow {
-  const _EtfTrendRow({
-    required this.label,
-    required this.color,
-    required this.itemsByColumn,
-  });
-
-  final String label;
-  final Color color;
-  final Map<_EtfTrendColumnKind, List<EtfFlowItem>> itemsByColumn;
-}
-
-List<_EtfTrendColumn> _etfTrendColumns() {
-  return const <_EtfTrendColumn>[
-    _EtfTrendColumn(
-      kind: _EtfTrendColumnKind.highMomentum,
-      label: '高量帅',
-      color: Color(0xFFE94B3E),
-    ),
-    _EtfTrendColumn(
-      kind: _EtfTrendColumnKind.newForce,
-      label: '新实力',
-      color: Color(0xFFF59E0B),
-    ),
-    _EtfTrendColumn(
-      kind: _EtfTrendColumnKind.potential,
-      label: '潜力股',
-      color: Color(0xFFFACC15),
-    ),
-    _EtfTrendColumn(
-      kind: _EtfTrendColumnKind.highDivergence,
-      label: '高兴差',
-      color: Color(0xFF22C55E),
-    ),
-  ];
-}
-
-List<_EtfTrendRow> _etfTrendRows(EtfFlowSnapshotSummary summary) {
-  return <_EtfTrendRow>[
-    _EtfTrendRow(
-      label: '流入',
-      color: const Color(0xFFE94B3E),
-      itemsByColumn: _etfTrendCellsForItems(<EtfFlowItem>[
-        ...summary.bucketItems(EtfFlowBucket.inflow),
-        ...summary.bucketItems(EtfFlowBucket.overheated),
-        ...summary.bucketItems(EtfFlowBucket.mildVolume),
-      ]),
-    ),
-    _EtfTrendRow(
-      label: '观望',
-      color: const Color(0xFF94A3B8),
-      itemsByColumn: _etfTrendCellsForItems(
-        summary.bucketItems(EtfFlowBucket.watch),
-      ),
-    ),
-    _EtfTrendRow(
-      label: '流出',
-      color: const Color(0xFF22C55E),
-      itemsByColumn: _etfTrendCellsForItems(
-        summary.bucketItems(EtfFlowBucket.outflow),
-      ),
-    ),
-  ];
-}
-
-Map<_EtfTrendColumnKind, List<EtfFlowItem>> _etfTrendCellsForItems(
-  List<EtfFlowItem> items,
-) {
-  final result = <_EtfTrendColumnKind, List<EtfFlowItem>>{
-    for (final kind in _EtfTrendColumnKind.values) kind: <EtfFlowItem>[],
-  };
-  for (final item in items) {
-    result[_etfTrendColumnForItem(item)]!.add(item);
-  }
-  for (final cellItems in result.values) {
-    cellItems.sort((left, right) => right.score.compareTo(left.score));
-  }
-  return result;
-}
-
-_EtfTrendColumnKind _etfTrendColumnForItem(EtfFlowItem item) {
-  if (item.turnoverPercentile >= 0.76 && item.changePctPercentile >= 0.68) {
-    return _EtfTrendColumnKind.highMomentum;
-  }
-  if (item.flowRatioPercentile >= 0.7 && item.changePctPercentile < 0.72) {
-    return _EtfTrendColumnKind.newForce;
-  }
-  if ((item.changePct ?? 0) < 1.5 && item.turnoverPercentile >= 0.52) {
-    return _EtfTrendColumnKind.potential;
-  }
-  return _EtfTrendColumnKind.highDivergence;
-}
-
-String _compactEtfDisplayName(String name) {
-  return name.replaceAll('ETF', '').replaceAll('交易型开放式指数证券投资基金', '').trim();
-}
-
-class _EtfBucketMatrix extends StatelessWidget {
-  const _EtfBucketMatrix({
-    required this.summary,
-    required this.selectedBucket,
-    required this.onChanged,
-  });
-
-  final EtfFlowSnapshotSummary summary;
-  final EtfFlowBucket selectedBucket;
-  final ValueChanged<EtfFlowBucket> onChanged;
+  final List<EtfTopicSignal> signals;
+  final String? selectedTopicKey;
+  final ValueChanged<EtfTopicSignal> onTopicSelected;
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final tileWidth = constraints.maxWidth >= 760
-            ? (constraints.maxWidth - 24) / 5
-            : constraints.maxWidth >= 520
-            ? (constraints.maxWidth - 12) / 3
-            : (constraints.maxWidth - 12) / 2;
-        return Wrap(
-          spacing: 6,
-          runSpacing: 8,
-          children: etfFlowBucketOrder.map((bucket) {
-            final items = summary.bucketItems(bucket);
-            final selected = selectedBucket == bucket;
-            return SizedBox(
-              width: tileWidth,
-              child: _EtfBucketTile(
-                bucket: bucket,
-                count: items.length,
-                selected: selected,
-                onTap: () => onChanged(bucket),
+    final visibleSignals = signals
+        .where(
+          (signal) =>
+              signal.valuationPositionPct != null && signal.return1yPct != null,
+        )
+        .take(80)
+        .toList();
+    return _DarkEtfPanel(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = math.max(constraints.maxWidth, 760.0);
+          return SingleChildScrollView(
+            key: const ValueKey('etfTopicBubbleScroll'),
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: width,
+              height: 430,
+              child: _EtfTopicBubbleChart(
+                signals: visibleSignals,
+                selectedTopicKey: selectedTopicKey,
+                onTopicSelected: onTopicSelected,
               ),
-            );
-          }).toList(),
-        );
-      },
+            ),
+          );
+        },
+      ),
     );
   }
 }
 
-class _EtfBucketTile extends StatelessWidget {
-  const _EtfBucketTile({
-    required this.bucket,
-    required this.count,
+class _EtfTopicDataPanel extends StatelessWidget {
+  const _EtfTopicDataPanel({
+    required this.signals,
+    required this.selectedTopicKey,
+    required this.onTopicSelected,
+  });
+
+  final List<EtfTopicSignal> signals;
+  final String? selectedTopicKey;
+  final ValueChanged<EtfTopicSignal> onTopicSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final rows = List<EtfTopicSignal>.from(signals)
+      ..sort((left, right) {
+        final bucketCompare = _topicFlowSortOrder(
+          left.rowBucket,
+        ).compareTo(_topicFlowSortOrder(right.rowBucket));
+        if (bucketCompare != 0) {
+          return bucketCompare;
+        }
+        return right.mainNetFlowYuan.compareTo(left.mainNetFlowYuan);
+      });
+    return _AppPanel(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '展示 ${rows.length} 个热门/强势行业概念；近5日=最近6个有效交易日代表ETF份额变化，矩阵仅纳入份额完整的题材',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: palette.textTertiary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              _Badge(
+                text: '原始接口口径',
+                background: palette.accent.withValues(alpha: 0.12),
+                foreground: palette.accentStrong,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final width = math.max(constraints.maxWidth, 1360.0);
+              return SingleChildScrollView(
+                key: const ValueKey('etfTopicDataScroll'),
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: width,
+                  child: Column(
+                    children: <Widget>[
+                      const _EtfTopicDataHeader(),
+                      const SizedBox(height: 6),
+                      ...rows.take(160).map((signal) {
+                        return _EtfTopicDataRow(
+                          signal: signal,
+                          selected: signal.key == selectedTopicKey,
+                          onTap: () => onTopicSelected(signal),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EtfTopicDataHeader extends StatelessWidget {
+  const _EtfTopicDataHeader();
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return Container(
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: palette.surfaceAlt,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        children: <Widget>[
+          _topicDataCell(context, '板块', flex: 3, color: palette.textTertiary),
+          _topicDataCell(context, '来源', flex: 2, color: palette.textTertiary),
+          _topicDataCell(context, '今日主力', color: palette.textTertiary),
+          _topicDataCell(context, '成交', color: palette.textTertiary),
+          _topicDataCell(context, '涨跌', color: palette.textTertiary),
+          _topicDataCell(context, '近5日份额%', color: palette.textTertiary),
+          _topicDataCell(context, '近5日金额', color: palette.textTertiary),
+          _topicDataCell(context, '60日', color: palette.textTertiary),
+          _topicDataCell(context, '1年', color: palette.textTertiary),
+          _topicDataCell(context, '估值位置', color: palette.textTertiary),
+          _topicDataCell(context, '流向', color: palette.textTertiary),
+          _topicDataCell(context, '分类', color: palette.textTertiary),
+          _topicDataCell(context, '入矩阵状态', color: palette.textTertiary),
+        ],
+      ),
+    );
+  }
+}
+
+class _EtfTopicDataRow extends StatelessWidget {
+  const _EtfTopicDataRow({
+    required this.signal,
     required this.selected,
     required this.onTap,
   });
 
-  final EtfFlowBucket bucket;
-  final int count;
+  final EtfTopicSignal signal;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final palette = _paletteOf(context);
-    final color = _etfBucketColor(context, bucket);
+    final flowColor = _changeColorFor(context, signal.mainNetFlowYuan);
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.all(12),
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        height: 38,
+        margin: const EdgeInsets.only(bottom: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
-          color: selected ? color.withValues(alpha: 0.14) : palette.surface,
-          borderRadius: BorderRadius.circular(18),
+          color: selected
+              ? palette.accent.withValues(alpha: 0.12)
+              : palette.surfaceAlt.withValues(alpha: 0.42),
+          borderRadius: BorderRadius.circular(6),
           border: Border.all(
-            color: selected ? color : palette.border.withValues(alpha: 0.6),
+            color: selected
+                ? palette.accentStrong.withValues(alpha: 0.42)
+                : palette.border.withValues(alpha: 0.28),
           ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
           children: <Widget>[
-            Icon(_etfBucketIcon(bucket), color: color, size: 20),
-            const SizedBox(height: 8),
-            Text(
-              etfFlowBucketShortLabel(bucket),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w800),
+            _topicDataCell(
+              context,
+              '${signal.displayName} ${signal.boardCode}',
+              flex: 3,
+              color: palette.textPrimary,
+              fontWeight: FontWeight.w800,
             ),
-            const SizedBox(height: 4),
-            Text(
-              '$count只',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                color: color,
-                fontWeight: FontWeight.w900,
+            _topicDataCell(context, signal.sourceLabel, flex: 2),
+            _topicDataCell(
+              context,
+              _moneyAmountText(signal.mainNetFlowYuan, signed: true),
+              color: flowColor,
+              fontWeight: FontWeight.w800,
+            ),
+            _topicDataCell(
+              context,
+              _moneyAmountText(signal.turnoverAmountYuan),
+            ),
+            _topicDataCell(
+              context,
+              _percentText(signal.changePct),
+              color: _changeColorFor(context, signal.changePct),
+            ),
+            _topicDataCell(
+              context,
+              _shareChangePctText(signal),
+              color: _changeColorFor(context, signal.shareChangePct5d),
+            ),
+            _topicDataCell(
+              context,
+              _shareChangeValueText(signal),
+              color: _changeColorFor(context, signal.shareChangeValueYuan5d),
+            ),
+            _topicDataCell(
+              context,
+              _percentText(signal.recent60ReturnPct),
+              color: _changeColorFor(context, signal.recent60ReturnPct),
+            ),
+            _topicDataCell(
+              context,
+              _percentText(signal.return1yPct ?? signal.oneYearReturnPct),
+              color: _changeColorFor(
+                context,
+                signal.return1yPct ?? signal.oneYearReturnPct,
               ),
+            ),
+            _topicDataCell(
+              context,
+              _nullablePercentText(signal.valuationPositionPct),
+            ),
+            _topicDataCell(context, etfTopicFlowRowLabel(signal.rowBucket)),
+            _topicDataCell(
+              context,
+              etfTopicStyleColumnLabel(signal.styleColumn),
+            ),
+            _topicDataCell(
+              context,
+              etfTopicCoverageStatusLabel(signal.coverageStatus),
+              color: signal.coverageStatus == EtfTopicCoverageStatus.complete
+                  ? _softGreen
+                  : palette.textTertiary,
             ),
           ],
         ),
@@ -3002,6 +3833,564 @@ class _EtfBucketTile extends StatelessWidget {
   }
 }
 
+Widget _topicDataCell(
+  BuildContext context,
+  String text, {
+  int flex = 1,
+  Color? color,
+  FontWeight fontWeight = FontWeight.w700,
+}) {
+  final palette = _paletteOf(context);
+  return Expanded(
+    flex: flex,
+    child: Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+        color: color ?? palette.textSecondary,
+        fontWeight: fontWeight,
+      ),
+    ),
+  );
+}
+
+class _EtfTopicBubbleChart extends StatelessWidget {
+  const _EtfTopicBubbleChart({
+    required this.signals,
+    required this.selectedTopicKey,
+    required this.onTopicSelected,
+  });
+
+  final List<EtfTopicSignal> signals;
+  final String? selectedTopicKey;
+  final ValueChanged<EtfTopicSignal> onTopicSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapUp: (details) {
+        final hit = _hitTestEtfTopicBubble(
+          signals,
+          details.localPosition,
+          context.size ?? Size.zero,
+        );
+        if (hit != null) {
+          onTopicSelected(hit);
+        }
+      },
+      child: CustomPaint(
+        key: const ValueKey('etfTopicBubbleChart'),
+        painter: _EtfTopicBubblePainter(
+          signals: signals,
+          selectedTopicKey: selectedTopicKey,
+          textScaleFactor: MediaQuery.textScalerOf(context).scale(1),
+        ),
+      ),
+    );
+  }
+}
+
+EtfTopicSignal? _hitTestEtfTopicBubble(
+  List<EtfTopicSignal> signals,
+  Offset position,
+  Size size,
+) {
+  if (signals.isEmpty || size.isEmpty) {
+    return null;
+  }
+  final range = _EtfTopicBubbleRange.from(signals);
+  final chart = _EtfTopicBubblePainter.chartRectFor(size);
+  EtfTopicSignal? best;
+  var bestDistance = double.infinity;
+  for (final signal in signals) {
+    final point = range.offsetFor(signal, chart);
+    final radius = range.radiusFor(signal);
+    final distance = (point - position).distance;
+    if (distance <= math.max(radius + 10, 18) && distance < bestDistance) {
+      best = signal;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+class _EtfTopicBubblePainter extends CustomPainter {
+  const _EtfTopicBubblePainter({
+    required this.signals,
+    required this.selectedTopicKey,
+    required this.textScaleFactor,
+  });
+
+  final List<EtfTopicSignal> signals;
+  final String? selectedTopicKey;
+  final double textScaleFactor;
+
+  static Rect chartRectFor(Size size) {
+    return Rect.fromLTWH(52, 34, size.width - 82, size.height - 78);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final chart = chartRectFor(size);
+    final range = _EtfTopicBubbleRange.from(signals);
+    final gridPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.10)
+      ..strokeWidth = 1;
+    for (var index = 0; index <= 4; index += 1) {
+      final x = chart.left + chart.width * index / 4;
+      final y = chart.top + chart.height * index / 4;
+      canvas.drawLine(Offset(x, chart.top), Offset(x, chart.bottom), gridPaint);
+      canvas.drawLine(Offset(chart.left, y), Offset(chart.right, y), gridPaint);
+    }
+    final axisPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.42)
+      ..strokeWidth = 1.2;
+    canvas.drawLine(
+      Offset(chart.left, chart.bottom),
+      Offset(chart.right, chart.bottom),
+      axisPaint,
+    );
+    canvas.drawLine(
+      Offset(chart.left, chart.top),
+      Offset(chart.left, chart.bottom),
+      axisPaint,
+    );
+    _drawBubbleAxisLabels(canvas, chart, range);
+
+    final labelQuota = _topicBubbleLabelQuota(signals);
+    final sorted = List<EtfTopicSignal>.from(signals)
+      ..sort(
+        (left, right) =>
+            _topicBubbleSizeValue(left).compareTo(_topicBubbleSizeValue(right)),
+      );
+    for (final signal in sorted) {
+      final point = range.offsetFor(signal, chart);
+      final radius = range.radiusFor(signal);
+      final positive = signal.mainNetFlowYuan >= 0;
+      final selected = signal.key == selectedTopicKey;
+      final color = positive
+          ? const Color(0xFFFF4A45)
+          : const Color(0xFF2DD26F);
+      final glowPaint = Paint()
+        ..color = color.withValues(alpha: selected ? 0.34 : 0.18)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
+      canvas.drawCircle(point, radius + (selected ? 8 : 5), glowPaint);
+      canvas.drawCircle(
+        point,
+        radius,
+        Paint()..color = color.withValues(alpha: positive ? 0.86 : 0.82),
+      );
+      if (selected) {
+        canvas.drawCircle(
+          point,
+          radius + 3,
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.86)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2,
+        );
+      }
+      if (labelQuota.contains(signal.key) || selected) {
+        _drawBubbleLabel(canvas, signal.displayName, point, radius);
+      }
+    }
+  }
+
+  Set<String> _topicBubbleLabelQuota(List<EtfTopicSignal> signals) {
+    final ranked = List<EtfTopicSignal>.from(signals)
+      ..sort(
+        (left, right) =>
+            _topicBubbleSizeValue(right).compareTo(_topicBubbleSizeValue(left)),
+      );
+    return ranked.take(12).map((signal) => signal.key).toSet();
+  }
+
+  void _drawBubbleAxisLabels(
+    Canvas canvas,
+    Rect chart,
+    _EtfTopicBubbleRange range,
+  ) {
+    _drawChartText(
+      canvas,
+      '估值位置',
+      Offset(chart.center.dx - 30, chart.bottom + 36),
+      Colors.white.withValues(alpha: 0.70),
+      12,
+      FontWeight.w700,
+    );
+    _drawChartText(
+      canvas,
+      '近1年涨幅',
+      Offset(chart.left - 38, chart.top - 24),
+      Colors.white.withValues(alpha: 0.70),
+      12,
+      FontWeight.w700,
+    );
+    for (var index = 0; index <= 4; index += 1) {
+      final xValue = range.minX + (range.maxX - range.minX) * index / 4;
+      final yValue = range.minY + (range.maxY - range.minY) * index / 4;
+      final x = chart.left + chart.width * index / 4;
+      final y = chart.bottom - chart.height * index / 4;
+      _drawChartText(
+        canvas,
+        '${xValue.round()}%',
+        Offset(x - 12, chart.bottom + 9),
+        Colors.white.withValues(alpha: 0.50),
+        10,
+        FontWeight.w600,
+      );
+      _drawChartText(
+        canvas,
+        '${yValue.round()}%',
+        Offset(chart.left - 44, y - 7),
+        Colors.white.withValues(alpha: 0.50),
+        10,
+        FontWeight.w600,
+      );
+    }
+  }
+
+  void _drawBubbleLabel(
+    Canvas canvas,
+    String text,
+    Offset point,
+    double radius,
+  ) {
+    _drawChartText(
+      canvas,
+      text,
+      Offset(point.dx + radius + 4, point.dy - 8),
+      Colors.white.withValues(alpha: 0.84),
+      11,
+      FontWeight.w700,
+      maxWidth: 86,
+    );
+  }
+
+  void _drawChartText(
+    Canvas canvas,
+    String text,
+    Offset offset,
+    Color color,
+    double fontSize,
+    FontWeight fontWeight, {
+    double maxWidth = 120,
+  }) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: color,
+          fontSize: fontSize * textScaleFactor.clamp(1.0, 1.2),
+          fontWeight: fontWeight,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: maxWidth);
+    painter.paint(canvas, offset);
+  }
+
+  @override
+  bool shouldRepaint(covariant _EtfTopicBubblePainter oldDelegate) {
+    return oldDelegate.signals != signals ||
+        oldDelegate.selectedTopicKey != selectedTopicKey ||
+        oldDelegate.textScaleFactor != textScaleFactor;
+  }
+}
+
+class _EtfTopicBubbleRange {
+  const _EtfTopicBubbleRange({
+    required this.minX,
+    required this.maxX,
+    required this.minY,
+    required this.maxY,
+    required this.maxBubbleSizeValue,
+  });
+
+  final double minX;
+  final double maxX;
+  final double minY;
+  final double maxY;
+  final double maxBubbleSizeValue;
+
+  factory _EtfTopicBubbleRange.from(List<EtfTopicSignal> signals) {
+    double minX = -10;
+    double maxX = 10;
+    double minY = 0;
+    double maxY = 1;
+    var maxBubbleSizeValue = 1.0;
+    if (signals.isNotEmpty) {
+      final xs = signals.map(_topicBubbleXValue);
+      final ys = signals.map((signal) => signal.return1yPct ?? 0);
+      minX = xs.reduce(math.min);
+      maxX = xs.reduce(math.max);
+      minY = ys.reduce(math.min);
+      maxY = ys.reduce(math.max);
+      maxBubbleSizeValue = signals
+          .map(_topicBubbleSizeValue)
+          .fold<double>(1, math.max);
+    }
+    Rect paddedRange(double min, double max) {
+      if ((max - min).abs() < 1) {
+        return Rect.fromLTWH(min - 5, max + 5, 0, 0);
+      }
+      final padding = (max - min).abs() * 0.14;
+      return Rect.fromLTWH(min - padding, max + padding, 0, 0);
+    }
+
+    final xRange = paddedRange(minX, maxX);
+    final yRange = paddedRange(minY, maxY);
+    return _EtfTopicBubbleRange(
+      minX: xRange.left,
+      maxX: xRange.top,
+      minY: yRange.left,
+      maxY: yRange.top,
+      maxBubbleSizeValue: maxBubbleSizeValue,
+    );
+  }
+
+  Offset offsetFor(EtfTopicSignal signal, Rect chart) {
+    final xValue = _topicBubbleXValue(signal);
+    final yValue = signal.return1yPct ?? 0;
+    final xRatio = maxX == minX ? 0.5 : (xValue - minX) / (maxX - minX);
+    final yRatio = maxY == minY ? 0.5 : (yValue - minY) / (maxY - minY);
+    return Offset(
+      chart.left + chart.width * xRatio.clamp(0.0, 1.0),
+      chart.bottom - chart.height * yRatio.clamp(0.0, 1.0),
+    );
+  }
+
+  double radiusFor(EtfTopicSignal signal) {
+    final ratio = maxBubbleSizeValue <= 0
+        ? 0.0
+        : _topicBubbleSizeValue(signal) / maxBubbleSizeValue;
+    return 7 + math.sqrt(ratio.clamp(0.0, 1.0)) * 17;
+  }
+}
+
+double _topicBubbleXValue(EtfTopicSignal signal) {
+  return ((signal.valuationPositionPct ?? 0) * 100)
+      .clamp(0.0, 100.0)
+      .toDouble();
+}
+
+double _topicBubbleSizeValue(EtfTopicSignal signal) {
+  return (signal.recent60ReturnPct?.abs() ?? 0).clamp(1.0, 160.0).toDouble();
+}
+
+class _EtfTopicDetailPanel extends StatelessWidget {
+  const _EtfTopicDetailPanel({
+    required this.signal,
+    required this.fallbackSignals,
+  });
+
+  final EtfTopicSignal? signal;
+  final List<EtfTopicSignal> fallbackSignals;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final current =
+        signal ?? (fallbackSignals.isEmpty ? null : fallbackSignals.first);
+    if (current == null) {
+      return _AppPanel(
+        child: Text('暂无题材资金数据。', style: TextStyle(color: palette.textTertiary)),
+      );
+    }
+    final flowColor = _changeColorFor(context, current.mainNetFlowYuan);
+    final etfNames = current.representativeEtfs
+        .take(4)
+        .map((item) => '${item.name}(${item.code})')
+        .join('、');
+    return _AppPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  current.displayName,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              _Badge(
+                text:
+                    '${etfTopicFlowRowLabel(current.rowBucket)} · ${etfTopicStyleColumnLabel(current.styleColumn)}',
+                background: flowColor.withValues(alpha: 0.12),
+                foreground: flowColor,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              _MetricChip(
+                label: '今日主力',
+                value: _moneyAmountText(current.mainNetFlowYuan, signed: true),
+                color: flowColor,
+              ),
+              _MetricChip(
+                label: '涨跌',
+                value: _percentText(current.changePct),
+                color: _changeColorFor(context, current.changePct),
+              ),
+              _MetricChip(
+                label: '成交',
+                value: _moneyAmountText(current.turnoverAmountYuan),
+              ),
+              _MetricChip(
+                label: '近5日份额',
+                value: _shareChangeText(current),
+                color: _changeColorFor(context, current.shareChangePct5d),
+              ),
+              _MetricChip(
+                label: '估值位置',
+                value: _nullablePercentText(current.valuationPositionPct),
+              ),
+              _MetricChip(
+                label: '近1年',
+                value: _percentText(
+                  current.return1yPct ?? current.oneYearReturnPct,
+                ),
+                color: _changeColorFor(
+                  context,
+                  current.return1yPct ?? current.oneYearReturnPct,
+                ),
+              ),
+              _MetricChip(
+                label: '入矩阵状态',
+                value: etfTopicCoverageStatusLabel(current.coverageStatus),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            etfNames.trim().isEmpty ? '暂无匹配代表ETF。' : '代表ETF：$etfNames',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: palette.textTertiary,
+              height: 1.45,
+            ),
+          ),
+          if (current.flowSourceLabel.trim().isNotEmpty) ...<Widget>[
+            const SizedBox(height: 6),
+            Text(
+              '流向口径：${current.flowSourceLabel}',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: palette.textTertiary,
+                height: 1.45,
+              ),
+            ),
+          ],
+          const SizedBox(height: 6),
+          Text(
+            '近5日份额% = 代表ETF当前份额相对5个交易日前份额的变化；近5日金额 = 份额变化 × 代表ETF最新价。多只代表ETF按成交额加权，最多取3只。',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: palette.textTertiary,
+              height: 1.45,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MetricChip extends StatelessWidget {
+  const _MetricChip({required this.label, required this.value, this.color});
+
+  final String label;
+  final String value;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final valueColor = color ?? palette.textPrimary;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: palette.surfaceAlt,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: palette.border.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: palette.textTertiary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            value,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: valueColor,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _percentText(double? value) {
+  if (value == null) {
+    return '--';
+  }
+  final prefix = value > 0 ? '+' : '';
+  return '$prefix${value.toStringAsFixed(2)}%';
+}
+
+String _shareChangeText(EtfTopicSignal signal) {
+  final pct = signal.shareChangePct5d;
+  final value = signal.shareChangeValueYuan5d;
+  if (pct == null && value == null) {
+    return etfTopicCoverageStatusLabel(signal.coverageStatus);
+  }
+  final pctText = pct == null ? '--' : _percentText(pct);
+  final valueText = value == null
+      ? ''
+      : ' / ${_moneyAmountText(value, signed: true)}';
+  return '$pctText$valueText';
+}
+
+String _shareChangePctText(EtfTopicSignal signal) {
+  final pct = signal.shareChangePct5d;
+  if (pct == null) {
+    return etfTopicCoverageStatusLabel(signal.coverageStatus);
+  }
+  return _percentText(pct);
+}
+
+String _shareChangeValueText(EtfTopicSignal signal) {
+  final value = signal.shareChangeValueYuan5d;
+  if (value == null) {
+    return etfTopicCoverageStatusLabel(signal.coverageStatus);
+  }
+  return _moneyAmountText(value, signed: true);
+}
+
+String _nullablePercentText(double? value) {
+  if (value == null) {
+    return '--';
+  }
+  return '${(value * 100).toStringAsFixed(0)}%';
+}
+
+// ignore: unused_element
 class _EtfFlowSearchField extends StatelessWidget {
   const _EtfFlowSearchField({required this.controller});
 
@@ -3012,7 +4401,7 @@ class _EtfFlowSearchField extends StatelessWidget {
     return TextField(
       controller: controller,
       decoration: InputDecoration(
-        hintText: '搜索ETF名称、代码或方向',
+        hintText: '搜索主题、指数、ETF名称或代码',
         prefixIcon: const Icon(Icons.search_rounded),
         suffixIcon: controller.text.trim().isEmpty
             ? null
@@ -3025,34 +4414,51 @@ class _EtfFlowSearchField extends StatelessWidget {
   }
 }
 
-class _EtfBucketDetailPanel extends StatelessWidget {
-  const _EtfBucketDetailPanel({
+// ignore: unused_element
+class _EtfThemeSignalDetailPanel extends StatelessWidget {
+  const _EtfThemeSignalDetailPanel({
     required this.summary,
-    required this.selectedBucket,
+    required this.selectedMode,
+    required this.selectedRow,
+    required this.selectedColumn,
     required this.query,
-    required this.showAllItems,
+    required this.showAllThemes,
     required this.onToggleShowAll,
   });
 
   final EtfFlowSnapshotSummary summary;
-  final EtfFlowBucket selectedBucket;
+  final EtfFlowMode selectedMode;
+  final EtfThemeFlowRow selectedRow;
+  final EtfThemeMatrixColumn selectedColumn;
   final String query;
-  final bool showAllItems;
+  final bool showAllThemes;
   final VoidCallback onToggleShowAll;
 
   @override
   Widget build(BuildContext context) {
     final palette = _paletteOf(context);
     final normalizedQuery = query.trim().toLowerCase();
-    final allItems = summary.bucketItems(selectedBucket).where((item) {
-      if (normalizedQuery.isEmpty) {
-        return true;
-      }
-      return item.name.toLowerCase().contains(normalizedQuery) ||
-          item.code.toLowerCase().contains(normalizedQuery) ||
-          item.theme.toLowerCase().contains(normalizedQuery);
-    }).toList();
-    final visibleItems = showAllItems ? allItems : allItems.take(30).toList();
+    final allSignals = summary
+        .themeSignalsForCell(selectedMode, selectedRow, selectedColumn)
+        .where((signal) {
+          if (normalizedQuery.isEmpty) {
+            return true;
+          }
+          final representativeMatch = signal.representativeEtfs.any(
+            (item) =>
+                item.name.toLowerCase().contains(normalizedQuery) ||
+                item.code.toLowerCase().contains(normalizedQuery),
+          );
+          return signal.themeName.toLowerCase().contains(normalizedQuery) ||
+              signal.indexName.toLowerCase().contains(normalizedQuery) ||
+              signal.indexCode.toLowerCase().contains(normalizedQuery) ||
+              representativeMatch;
+        })
+        .toList();
+    final visibleSignals = showAllThemes
+        ? allSignals
+        : allSignals.take(12).toList();
+    final color = _etfTrendRowColor(selectedRow);
     return _AppPanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -3065,14 +4471,14 @@ class _EtfBucketDetailPanel extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Text(
-                      etfFlowBucketLabel(selectedBucket),
+                      '${etfThemeFlowRowLabel(selectedRow, selectedMode)} · ${etfThemeMatrixColumnLabel(selectedColumn)}',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w900,
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      etfFlowBucketDescription(selectedBucket),
+                      '${etfFlowModeLabel(selectedMode)}；${etfThemeMatrixColumnDescription(selectedColumn)}',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: palette.textTertiary,
                         height: 1.45,
@@ -3082,36 +4488,38 @@ class _EtfBucketDetailPanel extends StatelessWidget {
                 ),
               ),
               _Badge(
-                text: '${allItems.length}只',
-                background: _etfBucketColor(
-                  context,
-                  selectedBucket,
-                ).withValues(alpha: 0.12),
-                foreground: _etfBucketColor(context, selectedBucket),
+                text: '${allSignals.length}个主题',
+                background: color.withValues(alpha: 0.12),
+                foreground: color,
               ),
             ],
           ),
           const SizedBox(height: 12),
-          if (visibleItems.isEmpty)
-            Text('当前筛选下暂无ETF。', style: TextStyle(color: palette.textTertiary))
+          if (visibleSignals.isEmpty)
+            Text('当前格子暂无主题信号。', style: TextStyle(color: palette.textTertiary))
           else
             Column(
-              children: visibleItems
-                  .map((item) => _EtfFlowItemTile(item: item))
+              children: visibleSignals
+                  .map(
+                    (signal) => _EtfThemeSignalTile(
+                      signal: signal,
+                      selectedMode: selectedMode,
+                    ),
+                  )
                   .toList(),
             ),
-          if (allItems.length > 30) ...<Widget>[
+          if (allSignals.length > 12) ...<Widget>[
             const SizedBox(height: 8),
             Align(
               alignment: Alignment.center,
               child: TextButton.icon(
                 onPressed: onToggleShowAll,
                 icon: Icon(
-                  showAllItems
+                  showAllThemes
                       ? Icons.keyboard_arrow_up_rounded
                       : Icons.keyboard_arrow_down_rounded,
                 ),
-                label: Text(showAllItems ? '收起' : '展开更多'),
+                label: Text(showAllThemes ? '收起' : '展开更多'),
               ),
             ),
           ],
@@ -3164,10 +4572,16 @@ class _EtfFlowItemTile extends StatelessWidget {
                           foreground: palette.textSecondary,
                         ),
                         _Badge(
-                          text: item.theme,
+                          text: item.themeName,
                           background: palette.selectedSurface,
                           foreground: palette.accentStrong,
                         ),
+                        if (item.indexName.trim().isNotEmpty)
+                          _Badge(
+                            text: item.indexName,
+                            background: palette.surfaceAlt,
+                            foreground: palette.textTertiary,
+                          ),
                         _Badge(
                           text: '方向内第${item.themeRank}',
                           background: palette.surfaceAlt,
@@ -3200,6 +4614,12 @@ class _EtfFlowItemTile extends StatelessWidget {
                 value: _moneyAmountText(item.turnoverAmount),
               ),
               _EtfMiniMetric(
+                label: '当前价',
+                value: item.price == null
+                    ? '--'
+                    : item.price!.toStringAsFixed(3),
+              ),
+              _EtfMiniMetric(
                 label: '主力净流',
                 value: _moneyAmountText(item.intradayMainNetFlow, signed: true),
                 color: flowColor,
@@ -3209,6 +4629,23 @@ class _EtfFlowItemTile extends StatelessWidget {
                 value:
                     '${((item.netFlowTurnoverRatio ?? 0) * 100).toStringAsFixed(2)}%',
                 color: flowColor,
+              ),
+              _EtfMiniMetric(
+                label: '披露净申赎',
+                value: item.shareFlowDisclosure?.netPurchaseSharesYi == null
+                    ? '--'
+                    : '${item.shareFlowDisclosure!.netPurchaseSharesYi!.toStringAsFixed(2)}亿份',
+                color: _changeColorFor(
+                  context,
+                  item.shareFlowDisclosure?.netPurchaseSharesYi,
+                ),
+              ),
+              _EtfMiniMetric(
+                label: '估算份额变动',
+                value: item.estimatedShareChange == null
+                    ? '--'
+                    : '${(item.estimatedShareChange! / 100000000).toStringAsFixed(2)}亿份',
+                color: _changeColorFor(context, item.estimatedShareChange),
               ),
             ],
           ),
@@ -3267,6 +4704,7 @@ class _EtfMiniMetric extends StatelessWidget {
   }
 }
 
+// ignore: unused_element
 class _EtfDigestPanel extends StatelessWidget {
   const _EtfDigestPanel({required this.summary, required this.aiState});
 
@@ -3394,37 +4832,6 @@ class _EtfDigestLine extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-Color _etfBucketColor(BuildContext context, EtfFlowBucket bucket) {
-  final palette = _paletteOf(context);
-  switch (bucket) {
-    case EtfFlowBucket.inflow:
-      return palette.successText;
-    case EtfFlowBucket.mildVolume:
-      return palette.accentStrong;
-    case EtfFlowBucket.overheated:
-      return palette.warningText;
-    case EtfFlowBucket.outflow:
-      return palette.dangerText;
-    case EtfFlowBucket.watch:
-      return palette.textTertiary;
-  }
-}
-
-IconData _etfBucketIcon(EtfFlowBucket bucket) {
-  switch (bucket) {
-    case EtfFlowBucket.inflow:
-      return Icons.south_west_rounded;
-    case EtfFlowBucket.mildVolume:
-      return Icons.show_chart_rounded;
-    case EtfFlowBucket.overheated:
-      return Icons.local_fire_department_rounded;
-    case EtfFlowBucket.outflow:
-      return Icons.north_east_rounded;
-    case EtfFlowBucket.watch:
-      return Icons.visibility_rounded;
   }
 }
 
@@ -3796,12 +5203,14 @@ class _MainlineHeroPanel extends StatelessWidget {
                   runSpacing: 8,
                   children: <Widget>[
                     _Badge(
-                      text: '净值 ${snapshot.marketContext.fundSnapshotDateLabel.isEmpty ? snapshot.latestNavDate ?? '未知' : snapshot.marketContext.fundSnapshotDateLabel}',
+                      text:
+                          '净值 ${snapshot.marketContext.fundSnapshotDateLabel.isEmpty ? snapshot.latestNavDate ?? '未知' : snapshot.marketContext.fundSnapshotDateLabel}',
                       background: palette.surface,
                       foreground: palette.accentStrong,
                     ),
                     _Badge(
-                      text: '板块 ${snapshot.marketContext.marketSnapshotDateLabel.isEmpty ? '未刷新' : snapshot.marketContext.marketSnapshotDateLabel}',
+                      text:
+                          '板块 ${snapshot.marketContext.marketSnapshotDateLabel.isEmpty ? '未刷新' : snapshot.marketContext.marketSnapshotDateLabel}',
                       background: snapshot.marketContext.marketStale
                           ? palette.warningBg
                           : palette.surface,
@@ -4105,6 +5514,131 @@ class _MainlineCollapsibleHelpPanelState
               },
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _EtfThemeSignalTile extends StatelessWidget {
+  const _EtfThemeSignalTile({required this.signal, required this.selectedMode});
+
+  final EtfThemeSignal signal;
+  final EtfFlowMode selectedMode;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final flowColor = selectedMode == EtfFlowMode.shareFlow
+        ? _changeColorFor(context, signal.shareFlowScore)
+        : _changeColorFor(context, signal.intradayMainNetFlow);
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: palette.divider)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      signal.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: <Widget>[
+                        _Badge(
+                          text: etfThemeFlowRowLabel(
+                            signal.rowBucket,
+                            signal.flowMode,
+                          ),
+                          background: _etfTrendRowColor(
+                            signal.rowBucket,
+                          ).withValues(alpha: 0.12),
+                          foreground: _etfTrendRowColor(signal.rowBucket),
+                        ),
+                        _Badge(
+                          text: etfThemeMatrixColumnLabel(signal.columnBucket),
+                          background: _etfTrendColumnColor(
+                            signal.columnBucket,
+                          ).withValues(alpha: 0.12),
+                          foreground: _etfTrendColumnColor(signal.columnBucket),
+                        ),
+                        _Badge(
+                          text:
+                              '置信${(signal.confidence * 100).toStringAsFixed(0)}%',
+                          background: palette.surfaceAlt,
+                          foreground: palette.textSecondary,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              _EtfMiniMetric(
+                label: selectedMode == EtfFlowMode.shareFlow ? '份额分数' : '盘中分数',
+                value: selectedMode == EtfFlowMode.shareFlow
+                    ? signal.shareFlowScore.toStringAsFixed(2)
+                    : signal.intradayFlowScore.toStringAsFixed(2),
+                color: flowColor,
+              ),
+              _EtfMiniMetric(
+                label: '估值分位',
+                value: _nullablePercentText(signal.valuationPercentile),
+              ),
+              _EtfMiniMetric(
+                label: '热度',
+                value: _nullablePercentText(signal.heatPercentile),
+              ),
+              _EtfMiniMetric(
+                label: '盘中净流',
+                value: _moneyAmountText(
+                  signal.intradayMainNetFlow,
+                  signed: true,
+                ),
+                color: _changeColorFor(context, signal.intradayMainNetFlow),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ...signal.evidenceLines.take(4).map((line) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                line,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: palette.textTertiary,
+                  height: 1.45,
+                ),
+              ),
+            );
+          }),
+          const SizedBox(height: 8),
+          Column(
+            children: signal.representativeEtfs
+                .map((item) => _EtfFlowItemTile(item: item))
+                .toList(),
+          ),
         ],
       ),
     );
@@ -4587,7 +6121,10 @@ class _MainlineStrategyCard extends StatelessWidget {
             runSpacing: 8,
             children: <Widget>[
               _MainlineMiniMetric(label: '交易', value: '${strategy.trades}次'),
-              _MainlineMiniMetric(label: '未平', value: '${strategy.openTrades}笔'),
+              _MainlineMiniMetric(
+                label: '未平',
+                value: '${strategy.openTrades}笔',
+              ),
               _MainlineMiniMetric(label: '盈利', value: '${strategy.wins}次'),
               _MainlineMiniMetric(
                 label: '均收',
@@ -4734,7 +6271,9 @@ class _MainlineTradeListState extends State<_MainlineTradeList> {
               _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
             ),
             label: Text(
-              _expanded ? '收起其余 ${totalCount - 2} 条' : '展开其余 ${totalCount - 2} 条',
+              _expanded
+                  ? '收起其余 ${totalCount - 2} 条'
+                  : '展开其余 ${totalCount - 2} 条',
             ),
           ),
         ],
@@ -5100,7 +6639,7 @@ Color _mainlineChangeColor(BuildContext context, double? value) {
   if (value == null || value == 0) {
     return palette.textPrimary;
   }
-  return value > 0 ? palette.successText : palette.dangerText;
+  return value > 0 ? palette.dangerText : palette.successText;
 }
 
 Color _mainlineAiStateColor(

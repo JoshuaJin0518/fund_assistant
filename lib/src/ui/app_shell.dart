@@ -395,38 +395,48 @@ class _HomeShellState extends State<HomeShell> {
                 blurSigma: 28,
               ),
             ),
-          NavigationBar(
-            backgroundColor: Colors.transparent,
-            surfaceTintColor: Colors.transparent,
-            selectedIndex: _index,
-            onDestinationSelected: _goTo,
-            destinations: const <NavigationDestination>[
-              NavigationDestination(
-                icon: Icon(Icons.subject_outlined),
-                selectedIcon: Icon(Icons.subject_rounded),
-                label: '简报',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.candlestick_chart_outlined),
-                selectedIcon: Icon(Icons.candlestick_chart),
-                label: '个股',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.account_balance_wallet_outlined),
-                selectedIcon: Icon(Icons.account_balance_wallet),
-                label: '基金',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.dashboard_customize_outlined),
-                selectedIcon: Icon(Icons.dashboard_customize),
-                label: '功能',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.tune_outlined),
-                selectedIcon: Icon(Icons.tune),
-                label: '设置',
-              ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 420) {
+                return _CompactBottomNavigationBar(
+                  selectedIndex: _index,
+                  onDestinationSelected: _goTo,
+                );
+              }
+              return NavigationBar(
+                backgroundColor: Colors.transparent,
+                surfaceTintColor: Colors.transparent,
+                selectedIndex: _index,
+                onDestinationSelected: _goTo,
+                destinations: const <NavigationDestination>[
+                  NavigationDestination(
+                    icon: Icon(Icons.subject_outlined),
+                    selectedIcon: Icon(Icons.subject_rounded),
+                    label: '简报',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.candlestick_chart_outlined),
+                    selectedIcon: Icon(Icons.candlestick_chart),
+                    label: '个股',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.account_balance_wallet_outlined),
+                    selectedIcon: Icon(Icons.account_balance_wallet),
+                    label: '基金',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.dashboard_customize_outlined),
+                    selectedIcon: Icon(Icons.dashboard_customize),
+                    label: '功能',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.tune_outlined),
+                    selectedIcon: Icon(Icons.tune),
+                    label: '设置',
+                  ),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -481,6 +491,142 @@ class _HomeShellState extends State<HomeShell> {
     if (_index == 2 && widget.controller.trackedFunds.isNotEmpty) {
       unawaited(widget.controller.refreshTrackedFunds(silent: true));
     }
+  }
+}
+
+class _CompactBottomNavigationBar extends StatelessWidget {
+  const _CompactBottomNavigationBar({
+    required this.selectedIndex,
+    required this.onDestinationSelected,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onDestinationSelected;
+
+  static const _items = <_CompactNavItem>[
+    _CompactNavItem(
+      label: '简报',
+      icon: Icons.subject_outlined,
+      selectedIcon: Icons.subject_rounded,
+    ),
+    _CompactNavItem(
+      label: '个股',
+      icon: Icons.candlestick_chart_outlined,
+      selectedIcon: Icons.candlestick_chart,
+    ),
+    _CompactNavItem(
+      label: '基金',
+      icon: Icons.account_balance_wallet_outlined,
+      selectedIcon: Icons.account_balance_wallet,
+    ),
+    _CompactNavItem(
+      label: '功能',
+      icon: Icons.dashboard_customize_outlined,
+      selectedIcon: Icons.dashboard_customize,
+    ),
+    _CompactNavItem(
+      label: '设置',
+      icon: Icons.tune_outlined,
+      selectedIcon: Icons.tune,
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomPadding),
+      child: SizedBox(
+        height: 72,
+        child: Row(
+          children: <Widget>[
+            for (var index = 0; index < _items.length; index += 1)
+              Expanded(
+                child: _CompactBottomNavigationItem(
+                  item: _items[index],
+                  selected: selectedIndex == index,
+                  palette: palette,
+                  onTap: () => onDestinationSelected(index),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactNavItem {
+  const _CompactNavItem({
+    required this.label,
+    required this.icon,
+    required this.selectedIcon,
+  });
+
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
+}
+
+class _CompactBottomNavigationItem extends StatelessWidget {
+  const _CompactBottomNavigationItem({
+    required this.item,
+    required this.selected,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final _CompactNavItem item;
+  final bool selected;
+  final _AppPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? palette.accentStrong : palette.textSecondary;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: item.label,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                width: 56,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: selected
+                      ? palette.selectedSurface.withValues(alpha: 0.9)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Icon(
+                  selected ? item.selectedIcon : item.icon,
+                  color: color,
+                  size: 24,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                item.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: color,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

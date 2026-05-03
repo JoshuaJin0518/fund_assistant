@@ -541,10 +541,16 @@ class AppController extends ChangeNotifier {
 
     EtfFlowSnapshotSummary? nextSummary;
     try {
-      final snapshot = await etfFlowRepository.fetchSnapshot();
+      final shareBaselines = await store.loadEtfShareBaselines();
+      final snapshot = await etfFlowRepository.fetchSnapshot(
+        shareBaselines: shareBaselines,
+      );
       if (_etfFlowRefreshVersion != requestVersion) {
         return;
       }
+      await store.saveEtfShareBaselines(
+        _etfShareBaselinesFromSnapshot(snapshot),
+      );
       nextSummary = snapshot.toCachedSummary(bucketLimit: 50);
       etfFlowSummary = nextSummary;
       lastEtfFlowRefreshAt = snapshot.updatedAt;
@@ -557,8 +563,8 @@ class AppController extends ChangeNotifier {
           etfFlowSummary = _summaryWithSourceStatus(
             etfFlowSummary!,
             SourceStatus(
-              id: 'eastmoney_etf_flow',
-              label: '东方财富ETF资金',
+              id: 'eastmoney_etf_realtime',
+              label: '东方财富实时行情',
               quality: DataQuality.degraded,
               message: '实时接口失败，已保留上一版缓存。',
               updatedAtIso: DateTime.now().toIso8601String(),
@@ -644,6 +650,25 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  Map<String, EtfShareBaseline> _etfShareBaselinesFromSnapshot(
+    EtfFlowSnapshot snapshot,
+  ) {
+    final baselines = <String, EtfShareBaseline>{};
+    for (final item in snapshot.items) {
+      final estimatedShares = item.estimatedShares;
+      if (estimatedShares == null || estimatedShares <= 0) {
+        continue;
+      }
+      baselines[item.code] = EtfShareBaseline(
+        code: item.code,
+        estimatedShares: estimatedShares,
+        price: item.price,
+        updatedAtIso: snapshot.updatedAt.toIso8601String(),
+      );
+    }
+    return baselines;
+  }
+
   void _setThemePreset(AppThemePreset preset) {
     if (preset == appThemePreset) {
       return;
@@ -724,7 +749,10 @@ class AppController extends ChangeNotifier {
     final baseSnapshot = fundSnapshots[selectedCode];
     mainlineSignalSnapshot = baseSnapshot == null
         ? null
-        : mainlineSignalService.buildSnapshot(baseSnapshot, market: marketInput);
+        : mainlineSignalService.buildSnapshot(
+            baseSnapshot,
+            market: marketInput,
+          );
   }
 
   MainlineMarketInput _mainlineMarketInput() {

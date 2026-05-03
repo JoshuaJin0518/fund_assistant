@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+const Object _copySentinel = Object();
+
 enum BriefSentiment { bullish, neutral, cautious }
 
 enum InvestmentSector { cpo, semiconductor, nasdaq, commercialSpace }
@@ -613,6 +615,286 @@ String etfFlowBucketDescription(EtfFlowBucket bucket) {
   }
 }
 
+enum EtfFlowMode { shareFlow, intradayMainFlow }
+
+const List<EtfFlowMode> etfFlowModeOrder = <EtfFlowMode>[
+  EtfFlowMode.shareFlow,
+  EtfFlowMode.intradayMainFlow,
+];
+
+String etfFlowModeId(EtfFlowMode mode) {
+  switch (mode) {
+    case EtfFlowMode.shareFlow:
+      return 'share_flow';
+    case EtfFlowMode.intradayMainFlow:
+      return 'intraday_main_flow';
+  }
+}
+
+EtfFlowMode etfFlowModeFromId(String? value) {
+  switch (value) {
+    case 'intraday_main_flow':
+      return EtfFlowMode.intradayMainFlow;
+    case 'share_flow':
+    default:
+      return EtfFlowMode.shareFlow;
+  }
+}
+
+String etfFlowModeLabel(EtfFlowMode mode) {
+  switch (mode) {
+    case EtfFlowMode.shareFlow:
+      return '份额净申赎';
+    case EtfFlowMode.intradayMainFlow:
+      return '盘中主力资金';
+  }
+}
+
+String etfFlowModeDescription(EtfFlowMode mode) {
+  switch (mode) {
+    case EtfFlowMode.shareFlow:
+      return '披露申购赎回为主，本地估算份额变化为近端增强。';
+    case EtfFlowMode.intradayMainFlow:
+      return '东方财富盘中主力净流，适合观察短线热度。';
+  }
+}
+
+enum EtfThemeFlowRow { inflow, watch, outflow }
+
+const List<EtfThemeFlowRow> etfThemeFlowRowOrder = <EtfThemeFlowRow>[
+  EtfThemeFlowRow.inflow,
+  EtfThemeFlowRow.watch,
+  EtfThemeFlowRow.outflow,
+];
+
+String etfThemeFlowRowId(EtfThemeFlowRow row) {
+  switch (row) {
+    case EtfThemeFlowRow.inflow:
+      return 'inflow';
+    case EtfThemeFlowRow.watch:
+      return 'watch';
+    case EtfThemeFlowRow.outflow:
+      return 'outflow';
+  }
+}
+
+EtfThemeFlowRow etfThemeFlowRowFromId(String? value) {
+  switch (value) {
+    case 'inflow':
+      return EtfThemeFlowRow.inflow;
+    case 'outflow':
+      return EtfThemeFlowRow.outflow;
+    case 'watch':
+    default:
+      return EtfThemeFlowRow.watch;
+  }
+}
+
+String etfThemeFlowRowLabel(EtfThemeFlowRow row, EtfFlowMode mode) {
+  switch (mode) {
+    case EtfFlowMode.shareFlow:
+      switch (row) {
+        case EtfThemeFlowRow.inflow:
+          return '净申购';
+        case EtfThemeFlowRow.watch:
+          return '观望';
+        case EtfThemeFlowRow.outflow:
+          return '净赎回';
+      }
+    case EtfFlowMode.intradayMainFlow:
+      switch (row) {
+        case EtfThemeFlowRow.inflow:
+          return '盘中流入';
+        case EtfThemeFlowRow.watch:
+          return '观望';
+        case EtfThemeFlowRow.outflow:
+          return '盘中流出';
+      }
+  }
+}
+
+String etfTopicFlowRowLabel(EtfThemeFlowRow row) {
+  switch (row) {
+    case EtfThemeFlowRow.inflow:
+      return '流入';
+    case EtfThemeFlowRow.watch:
+      return '观望';
+    case EtfThemeFlowRow.outflow:
+      return '流出';
+  }
+}
+
+enum EtfTopicStyleColumn { highRichHandsome, newPower, potential, coldBench }
+
+const List<EtfTopicStyleColumn> etfTopicStyleColumnOrder =
+    <EtfTopicStyleColumn>[
+      EtfTopicStyleColumn.highRichHandsome,
+      EtfTopicStyleColumn.newPower,
+      EtfTopicStyleColumn.potential,
+      EtfTopicStyleColumn.coldBench,
+    ];
+
+String etfTopicStyleColumnId(EtfTopicStyleColumn column) {
+  switch (column) {
+    case EtfTopicStyleColumn.highRichHandsome:
+      return 'high_rich_handsome';
+    case EtfTopicStyleColumn.newPower:
+      return 'new_power';
+    case EtfTopicStyleColumn.potential:
+      return 'potential';
+    case EtfTopicStyleColumn.coldBench:
+      return 'cold_bench';
+  }
+}
+
+EtfTopicStyleColumn etfTopicStyleColumnFromId(String? value) {
+  switch (value) {
+    case 'high_rich_handsome':
+      return EtfTopicStyleColumn.highRichHandsome;
+    case 'potential':
+      return EtfTopicStyleColumn.potential;
+    case 'cold_bench':
+      return EtfTopicStyleColumn.coldBench;
+    case 'new_power':
+    default:
+      return EtfTopicStyleColumn.newPower;
+  }
+}
+
+String etfTopicStyleColumnLabel(EtfTopicStyleColumn column) {
+  switch (column) {
+    case EtfTopicStyleColumn.highRichHandsome:
+      return '高位强势';
+    case EtfTopicStyleColumn.newPower:
+      return '趋势成长';
+    case EtfTopicStyleColumn.potential:
+      return '低位修复';
+    case EtfTopicStyleColumn.coldBench:
+      return '高位滞涨';
+  }
+}
+
+String etfTopicStyleColumnDescription(EtfTopicStyleColumn column) {
+  switch (column) {
+    case EtfTopicStyleColumn.highRichHandsome:
+      return '价格位置偏高，近1年涨幅排名靠前。';
+    case EtfTopicStyleColumn.newPower:
+      return '近1年涨幅排名靠前，价格位置仍处于中位区间。';
+    case EtfTopicStyleColumn.potential:
+      return '价格位置偏低，处于修复或蓄势阶段。';
+    case EtfTopicStyleColumn.coldBench:
+      return '价格位置偏高，但近1年涨幅排名落后。';
+  }
+}
+
+enum EtfTopicCoverageStatus {
+  complete,
+  missingRepresentativeEtf,
+  missingShareHistory,
+}
+
+String etfTopicCoverageStatusId(EtfTopicCoverageStatus status) {
+  switch (status) {
+    case EtfTopicCoverageStatus.complete:
+      return 'complete';
+    case EtfTopicCoverageStatus.missingRepresentativeEtf:
+      return 'missing_representative_etf';
+    case EtfTopicCoverageStatus.missingShareHistory:
+      return 'missing_share_history';
+  }
+}
+
+EtfTopicCoverageStatus etfTopicCoverageStatusFromId(String? value) {
+  switch (value) {
+    case 'missing_representative_etf':
+      return EtfTopicCoverageStatus.missingRepresentativeEtf;
+    case 'missing_share_history':
+      return EtfTopicCoverageStatus.missingShareHistory;
+    case 'complete':
+    default:
+      return EtfTopicCoverageStatus.complete;
+  }
+}
+
+String etfTopicCoverageStatusLabel(EtfTopicCoverageStatus status) {
+  switch (status) {
+    case EtfTopicCoverageStatus.complete:
+      return '可入矩阵';
+    case EtfTopicCoverageStatus.missingRepresentativeEtf:
+      return '缺代表ETF';
+    case EtfTopicCoverageStatus.missingShareHistory:
+      return '缺近5日份额';
+  }
+}
+
+enum EtfThemeMatrixColumn {
+  highValuationHighHeat,
+  heatRelay,
+  lowValuationPotential,
+  highValuationLowHeat,
+}
+
+const List<EtfThemeMatrixColumn> etfThemeMatrixColumnOrder =
+    <EtfThemeMatrixColumn>[
+      EtfThemeMatrixColumn.highValuationHighHeat,
+      EtfThemeMatrixColumn.heatRelay,
+      EtfThemeMatrixColumn.lowValuationPotential,
+      EtfThemeMatrixColumn.highValuationLowHeat,
+    ];
+
+String etfThemeMatrixColumnId(EtfThemeMatrixColumn column) {
+  switch (column) {
+    case EtfThemeMatrixColumn.highValuationHighHeat:
+      return 'high_valuation_high_heat';
+    case EtfThemeMatrixColumn.heatRelay:
+      return 'heat_relay';
+    case EtfThemeMatrixColumn.lowValuationPotential:
+      return 'low_valuation_potential';
+    case EtfThemeMatrixColumn.highValuationLowHeat:
+      return 'high_valuation_low_heat';
+  }
+}
+
+EtfThemeMatrixColumn etfThemeMatrixColumnFromId(String? value) {
+  switch (value) {
+    case 'high_valuation_high_heat':
+      return EtfThemeMatrixColumn.highValuationHighHeat;
+    case 'low_valuation_potential':
+      return EtfThemeMatrixColumn.lowValuationPotential;
+    case 'high_valuation_low_heat':
+      return EtfThemeMatrixColumn.highValuationLowHeat;
+    case 'heat_relay':
+    default:
+      return EtfThemeMatrixColumn.heatRelay;
+  }
+}
+
+String etfThemeMatrixColumnLabel(EtfThemeMatrixColumn column) {
+  switch (column) {
+    case EtfThemeMatrixColumn.highValuationHighHeat:
+      return '高估高热';
+    case EtfThemeMatrixColumn.heatRelay:
+      return '热度接力';
+    case EtfThemeMatrixColumn.lowValuationPotential:
+      return '低估蓄势';
+    case EtfThemeMatrixColumn.highValuationLowHeat:
+      return '高估低热';
+  }
+}
+
+String etfThemeMatrixColumnDescription(EtfThemeMatrixColumn column) {
+  switch (column) {
+    case EtfThemeMatrixColumn.highValuationHighHeat:
+      return '估值分位和热度都偏高，重点看拥挤风险。';
+    case EtfThemeMatrixColumn.heatRelay:
+      return '估值未进入高估区，热度明显转强。';
+    case EtfThemeMatrixColumn.lowValuationPotential:
+      return '估值偏低，热度尚未充分释放。';
+    case EtfThemeMatrixColumn.highValuationLowHeat:
+      return '估值偏高但热度偏弱，资金验证不足。';
+  }
+}
+
 enum EtfFlowAiDigestStatus { notConfigured, generating, success, failed }
 
 String etfFlowAiDigestStatusId(EtfFlowAiDigestStatus status) {
@@ -863,18 +1145,116 @@ class MainlineAiInterpretationState {
   }
 }
 
+class EtfShareFlowDisclosure {
+  const EtfShareFlowDisclosure({
+    required this.disclosedAt,
+    this.purchaseSharesYi,
+    this.redemptionSharesYi,
+    this.endingSharesYi,
+    this.endingNetAssetYi,
+  });
+
+  final String disclosedAt;
+  final double? purchaseSharesYi;
+  final double? redemptionSharesYi;
+  final double? endingSharesYi;
+  final double? endingNetAssetYi;
+
+  double? get netPurchaseSharesYi {
+    if (purchaseSharesYi == null && redemptionSharesYi == null) {
+      return null;
+    }
+    return (purchaseSharesYi ?? 0) - (redemptionSharesYi ?? 0);
+  }
+
+  bool get hasData =>
+      disclosedAt.trim().isNotEmpty ||
+      purchaseSharesYi != null ||
+      redemptionSharesYi != null ||
+      endingSharesYi != null ||
+      endingNetAssetYi != null;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'disclosedAt': disclosedAt,
+      'purchaseSharesYi': _compactNumber(purchaseSharesYi),
+      'redemptionSharesYi': _compactNumber(redemptionSharesYi),
+      'endingSharesYi': _compactNumber(endingSharesYi),
+      'endingNetAssetYi': _compactNumber(endingNetAssetYi),
+    };
+  }
+
+  Map<String, dynamic> toCompactPromptJson() {
+    return <String, dynamic>{
+      'disclosedAt': disclosedAt,
+      'purchaseSharesYi': _compactNumber(purchaseSharesYi),
+      'redemptionSharesYi': _compactNumber(redemptionSharesYi),
+      'netPurchaseSharesYi': _compactNumber(netPurchaseSharesYi),
+      'endingSharesYi': _compactNumber(endingSharesYi),
+      'endingNetAssetYi': _compactNumber(endingNetAssetYi),
+    };
+  }
+
+  factory EtfShareFlowDisclosure.fromJson(Map<String, dynamic> json) {
+    return EtfShareFlowDisclosure(
+      disclosedAt: json['disclosedAt']?.toString() ?? '',
+      purchaseSharesYi: tryParseNum(json['purchaseSharesYi']),
+      redemptionSharesYi: tryParseNum(json['redemptionSharesYi']),
+      endingSharesYi: tryParseNum(json['endingSharesYi']),
+      endingNetAssetYi: tryParseNum(json['endingNetAssetYi']),
+    );
+  }
+}
+
+class EtfShareBaseline {
+  const EtfShareBaseline({
+    required this.code,
+    required this.estimatedShares,
+    required this.price,
+    required this.updatedAtIso,
+  });
+
+  final String code;
+  final double estimatedShares;
+  final double? price;
+  final String updatedAtIso;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'code': code,
+      'estimatedShares': _compactNumber(estimatedShares, 4),
+      'price': _compactNumber(price, 4),
+      'updatedAtIso': updatedAtIso,
+    };
+  }
+
+  factory EtfShareBaseline.fromJson(Map<String, dynamic> json) {
+    return EtfShareBaseline(
+      code: json['code']?.toString() ?? '',
+      estimatedShares: tryParseNum(json['estimatedShares']) ?? 0,
+      price: tryParseNum(json['price']),
+      updatedAtIso: json['updatedAtIso']?.toString() ?? '',
+    );
+  }
+}
+
 class EtfFlowItem {
   const EtfFlowItem({
     required this.code,
     required this.market,
     required this.name,
     required this.quoteUrl,
+    this.price,
     this.changePct,
     this.turnoverAmount,
     this.totalMarketValue,
     this.freeFloatMarketValue,
     this.intradayMainNetFlow,
     this.netFlowTurnoverRatio,
+    this.estimatedShares,
+    this.estimatedShareChange,
+    this.shareFlowDisclosure,
+    this.shareFlowConfidence = 0,
     this.flowRatioPercentile = 0,
     this.turnoverPercentile = 0,
     this.changePctPercentile = 0,
@@ -882,6 +1262,10 @@ class EtfFlowItem {
     this.turnoverRank = 0,
     this.changePctRank = 0,
     this.themeRank = 0,
+    this.themeKey = 'other',
+    this.themeName = '其他',
+    this.indexCode = '',
+    this.indexName = '',
     this.theme = '其他',
     this.bucket = EtfFlowBucket.watch,
     this.score = 0,
@@ -892,12 +1276,17 @@ class EtfFlowItem {
   final int market;
   final String name;
   final String quoteUrl;
+  final double? price;
   final double? changePct;
   final double? turnoverAmount;
   final double? totalMarketValue;
   final double? freeFloatMarketValue;
   final double? intradayMainNetFlow;
   final double? netFlowTurnoverRatio;
+  final double? estimatedShares;
+  final double? estimatedShareChange;
+  final EtfShareFlowDisclosure? shareFlowDisclosure;
+  final double shareFlowConfidence;
   final double flowRatioPercentile;
   final double turnoverPercentile;
   final double changePctPercentile;
@@ -905,6 +1294,10 @@ class EtfFlowItem {
   final int turnoverRank;
   final int changePctRank;
   final int themeRank;
+  final String themeKey;
+  final String themeName;
+  final String indexCode;
+  final String indexName;
   final String theme;
   final EtfFlowBucket bucket;
   final double score;
@@ -919,12 +1312,17 @@ class EtfFlowItem {
     int? market,
     String? name,
     String? quoteUrl,
+    double? price,
     double? changePct,
     double? turnoverAmount,
     double? totalMarketValue,
     double? freeFloatMarketValue,
     double? intradayMainNetFlow,
     double? netFlowTurnoverRatio,
+    double? estimatedShares,
+    double? estimatedShareChange,
+    EtfShareFlowDisclosure? shareFlowDisclosure,
+    double? shareFlowConfidence,
     double? flowRatioPercentile,
     double? turnoverPercentile,
     double? changePctPercentile,
@@ -932,6 +1330,10 @@ class EtfFlowItem {
     int? turnoverRank,
     int? changePctRank,
     int? themeRank,
+    String? themeKey,
+    String? themeName,
+    String? indexCode,
+    String? indexName,
     String? theme,
     EtfFlowBucket? bucket,
     double? score,
@@ -942,12 +1344,17 @@ class EtfFlowItem {
       market: market ?? this.market,
       name: name ?? this.name,
       quoteUrl: quoteUrl ?? this.quoteUrl,
+      price: price ?? this.price,
       changePct: changePct ?? this.changePct,
       turnoverAmount: turnoverAmount ?? this.turnoverAmount,
       totalMarketValue: totalMarketValue ?? this.totalMarketValue,
       freeFloatMarketValue: freeFloatMarketValue ?? this.freeFloatMarketValue,
       intradayMainNetFlow: intradayMainNetFlow ?? this.intradayMainNetFlow,
       netFlowTurnoverRatio: netFlowTurnoverRatio ?? this.netFlowTurnoverRatio,
+      estimatedShares: estimatedShares ?? this.estimatedShares,
+      estimatedShareChange: estimatedShareChange ?? this.estimatedShareChange,
+      shareFlowDisclosure: shareFlowDisclosure ?? this.shareFlowDisclosure,
+      shareFlowConfidence: shareFlowConfidence ?? this.shareFlowConfidence,
       flowRatioPercentile: flowRatioPercentile ?? this.flowRatioPercentile,
       turnoverPercentile: turnoverPercentile ?? this.turnoverPercentile,
       changePctPercentile: changePctPercentile ?? this.changePctPercentile,
@@ -955,6 +1362,10 @@ class EtfFlowItem {
       turnoverRank: turnoverRank ?? this.turnoverRank,
       changePctRank: changePctRank ?? this.changePctRank,
       themeRank: themeRank ?? this.themeRank,
+      themeKey: themeKey ?? this.themeKey,
+      themeName: themeName ?? this.themeName,
+      indexCode: indexCode ?? this.indexCode,
+      indexName: indexName ?? this.indexName,
       theme: theme ?? this.theme,
       bucket: bucket ?? this.bucket,
       score: score ?? this.score,
@@ -968,12 +1379,17 @@ class EtfFlowItem {
       'market': market,
       'name': name,
       'quoteUrl': quoteUrl,
+      'price': _compactNumber(price),
       'changePct': _compactNumber(changePct),
       'turnoverAmount': _compactNumber(turnoverAmount, 0),
       'totalMarketValue': _compactNumber(totalMarketValue, 0),
       'freeFloatMarketValue': _compactNumber(freeFloatMarketValue, 0),
       'intradayMainNetFlow': _compactNumber(intradayMainNetFlow, 0),
       'netFlowTurnoverRatio': _compactNumber(netFlowTurnoverRatio, 6),
+      'estimatedShares': _compactNumber(estimatedShares, 4),
+      'estimatedShareChange': _compactNumber(estimatedShareChange, 4),
+      'shareFlowDisclosure': shareFlowDisclosure?.toJson(),
+      'shareFlowConfidence': _compactNumber(shareFlowConfidence, 4),
       'flowRatioPercentile': _compactNumber(flowRatioPercentile, 4),
       'turnoverPercentile': _compactNumber(turnoverPercentile, 4),
       'changePctPercentile': _compactNumber(changePctPercentile, 4),
@@ -981,6 +1397,10 @@ class EtfFlowItem {
       'turnoverRank': turnoverRank,
       'changePctRank': changePctRank,
       'themeRank': themeRank,
+      'themeKey': themeKey,
+      'themeName': themeName,
+      'indexCode': indexCode,
+      'indexName': indexName,
       'theme': theme,
       'bucket': etfFlowBucketId(bucket),
       'score': _compactNumber(score, 4),
@@ -992,31 +1412,51 @@ class EtfFlowItem {
     return <String, dynamic>{
       'code': code,
       'name': name,
-      'theme': theme,
+      'themeKey': themeKey,
+      'themeName': themeName,
+      'indexCode': indexCode,
+      'indexName': indexName,
       'bucket': etfFlowBucketLabel(bucket),
+      'price': _compactNumber(price),
       'changePct': _compactNumber(changePct),
       'turnoverYi': _compactNumber((turnoverAmount ?? 0) / 100000000),
       'mainNetFlowYi': _compactNumber((intradayMainNetFlow ?? 0) / 100000000),
       'netFlowTurnoverRatioPct': _compactNumber(
         (netFlowTurnoverRatio ?? 0) * 100,
       ),
+      'estimatedShareChangeYi': _compactNumber(
+        estimatedShareChange == null ? null : estimatedShareChange! / 100000000,
+      ),
+      'shareFlowConfidence': _compactNumber(shareFlowConfidence, 2),
+      if (shareFlowDisclosure?.hasData == true)
+        'shareFlowDisclosure': shareFlowDisclosure!.toCompactPromptJson(),
       'score': _compactNumber(score, 2),
       'evidence': _compactPromptText(evidence, 120),
     };
   }
 
   factory EtfFlowItem.fromJson(Map<String, dynamic> json) {
+    final disclosureJson = json['shareFlowDisclosure'];
     return EtfFlowItem(
       code: json['code']?.toString() ?? '',
       market: intFromJson(json['market']),
       name: json['name']?.toString() ?? '',
       quoteUrl: json['quoteUrl']?.toString() ?? '',
+      price: tryParseNum(json['price']),
       changePct: tryParseNum(json['changePct']),
       turnoverAmount: tryParseNum(json['turnoverAmount']),
       totalMarketValue: tryParseNum(json['totalMarketValue']),
       freeFloatMarketValue: tryParseNum(json['freeFloatMarketValue']),
       intradayMainNetFlow: tryParseNum(json['intradayMainNetFlow']),
       netFlowTurnoverRatio: tryParseNum(json['netFlowTurnoverRatio']),
+      estimatedShares: tryParseNum(json['estimatedShares']),
+      estimatedShareChange: tryParseNum(json['estimatedShareChange']),
+      shareFlowDisclosure: disclosureJson is Map
+          ? EtfShareFlowDisclosure.fromJson(
+              Map<String, dynamic>.from(disclosureJson),
+            )
+          : null,
+      shareFlowConfidence: tryParseNum(json['shareFlowConfidence']) ?? 0,
       flowRatioPercentile: tryParseNum(json['flowRatioPercentile']) ?? 0,
       turnoverPercentile: tryParseNum(json['turnoverPercentile']) ?? 0,
       changePctPercentile: tryParseNum(json['changePctPercentile']) ?? 0,
@@ -1024,7 +1464,17 @@ class EtfFlowItem {
       turnoverRank: intFromJson(json['turnoverRank']),
       changePctRank: intFromJson(json['changePctRank']),
       themeRank: intFromJson(json['themeRank']),
-      theme: nonEmptyOrFallback(json['theme']?.toString(), '其他'),
+      themeKey: nonEmptyOrFallback(json['themeKey']?.toString(), 'other'),
+      themeName: nonEmptyOrFallback(
+        json['themeName']?.toString() ?? json['theme']?.toString(),
+        '其他',
+      ),
+      indexCode: json['indexCode']?.toString() ?? '',
+      indexName: json['indexName']?.toString() ?? '',
+      theme: nonEmptyOrFallback(
+        json['theme']?.toString() ?? json['themeName']?.toString(),
+        '其他',
+      ),
       bucket: etfFlowBucketFromId(json['bucket']?.toString()),
       score: tryParseNum(json['score']) ?? 0,
       evidence: json['evidence']?.toString() ?? '',
@@ -1084,6 +1534,444 @@ class EtfThemeFlow {
       risingRatio: tryParseNum(json['risingRatio']) ?? 0,
       representativeEtfs: stringListFromJson(json['representativeEtfs']),
       strengthScore: tryParseNum(json['strengthScore']) ?? 0,
+    );
+  }
+}
+
+class EtfThemeSignal {
+  const EtfThemeSignal({
+    required this.themeKey,
+    required this.themeName,
+    required this.indexCode,
+    required this.indexName,
+    required this.flowMode,
+    required this.rowBucket,
+    required this.columnBucket,
+    this.valuationPercentile,
+    this.heatPercentile,
+    this.shareFlowScore = 0,
+    this.intradayFlowScore = 0,
+    this.turnoverAmount = 0,
+    this.intradayMainNetFlow = 0,
+    this.disclosedNetShareFlowYi,
+    this.estimatedShareChange = 0,
+    this.confidence = 0,
+    this.score = 0,
+    this.representativeEtfs = const <EtfFlowItem>[],
+    this.evidenceLines = const <String>[],
+    this.sourceStatuses = const <SourceStatus>[],
+  });
+
+  final String themeKey;
+  final String themeName;
+  final String indexCode;
+  final String indexName;
+  final EtfFlowMode flowMode;
+  final EtfThemeFlowRow rowBucket;
+  final EtfThemeMatrixColumn columnBucket;
+  final double? valuationPercentile;
+  final double? heatPercentile;
+  final double shareFlowScore;
+  final double intradayFlowScore;
+  final double turnoverAmount;
+  final double intradayMainNetFlow;
+  final double? disclosedNetShareFlowYi;
+  final double estimatedShareChange;
+  final double confidence;
+  final double score;
+  final List<EtfFlowItem> representativeEtfs;
+  final List<String> evidenceLines;
+  final List<SourceStatus> sourceStatuses;
+
+  double get activeFlowScore {
+    switch (flowMode) {
+      case EtfFlowMode.shareFlow:
+        return shareFlowScore;
+      case EtfFlowMode.intradayMainFlow:
+        return intradayFlowScore;
+    }
+  }
+
+  String get displayName => indexName.trim().isEmpty ? themeName : indexName;
+
+  bool get hasValuation => valuationPercentile != null;
+
+  bool get hasHeat => heatPercentile != null;
+
+  EtfThemeSignal copyWith({
+    String? themeKey,
+    String? themeName,
+    String? indexCode,
+    String? indexName,
+    EtfFlowMode? flowMode,
+    EtfThemeFlowRow? rowBucket,
+    EtfThemeMatrixColumn? columnBucket,
+    double? valuationPercentile,
+    double? heatPercentile,
+    double? shareFlowScore,
+    double? intradayFlowScore,
+    double? turnoverAmount,
+    double? intradayMainNetFlow,
+    double? disclosedNetShareFlowYi,
+    double? estimatedShareChange,
+    double? confidence,
+    double? score,
+    List<EtfFlowItem>? representativeEtfs,
+    List<String>? evidenceLines,
+    List<SourceStatus>? sourceStatuses,
+  }) {
+    return EtfThemeSignal(
+      themeKey: themeKey ?? this.themeKey,
+      themeName: themeName ?? this.themeName,
+      indexCode: indexCode ?? this.indexCode,
+      indexName: indexName ?? this.indexName,
+      flowMode: flowMode ?? this.flowMode,
+      rowBucket: rowBucket ?? this.rowBucket,
+      columnBucket: columnBucket ?? this.columnBucket,
+      valuationPercentile: valuationPercentile ?? this.valuationPercentile,
+      heatPercentile: heatPercentile ?? this.heatPercentile,
+      shareFlowScore: shareFlowScore ?? this.shareFlowScore,
+      intradayFlowScore: intradayFlowScore ?? this.intradayFlowScore,
+      turnoverAmount: turnoverAmount ?? this.turnoverAmount,
+      intradayMainNetFlow: intradayMainNetFlow ?? this.intradayMainNetFlow,
+      disclosedNetShareFlowYi:
+          disclosedNetShareFlowYi ?? this.disclosedNetShareFlowYi,
+      estimatedShareChange: estimatedShareChange ?? this.estimatedShareChange,
+      confidence: confidence ?? this.confidence,
+      score: score ?? this.score,
+      representativeEtfs: representativeEtfs ?? this.representativeEtfs,
+      evidenceLines: evidenceLines ?? this.evidenceLines,
+      sourceStatuses: sourceStatuses ?? this.sourceStatuses,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'themeKey': themeKey,
+      'themeName': themeName,
+      'indexCode': indexCode,
+      'indexName': indexName,
+      'flowMode': etfFlowModeId(flowMode),
+      'rowBucket': etfThemeFlowRowId(rowBucket),
+      'columnBucket': etfThemeMatrixColumnId(columnBucket),
+      'valuationPercentile': _compactNumber(valuationPercentile, 4),
+      'heatPercentile': _compactNumber(heatPercentile, 4),
+      'shareFlowScore': _compactNumber(shareFlowScore, 4),
+      'intradayFlowScore': _compactNumber(intradayFlowScore, 4),
+      'turnoverAmount': _compactNumber(turnoverAmount, 0),
+      'intradayMainNetFlow': _compactNumber(intradayMainNetFlow, 0),
+      'disclosedNetShareFlowYi': _compactNumber(disclosedNetShareFlowYi),
+      'estimatedShareChange': _compactNumber(estimatedShareChange, 4),
+      'confidence': _compactNumber(confidence, 4),
+      'score': _compactNumber(score, 4),
+      'representativeEtfs': representativeEtfs
+          .map((item) => item.toJson())
+          .toList(),
+      'evidenceLines': evidenceLines,
+      'sourceStatuses': sourceStatuses
+          .map((status) => status.toJson())
+          .toList(),
+    };
+  }
+
+  Map<String, dynamic> toCompactPromptJson() {
+    return <String, dynamic>{
+      'themeName': themeName,
+      'indexCode': indexCode,
+      'indexName': indexName,
+      'flowMode': etfFlowModeLabel(flowMode),
+      'rowBucket': etfThemeFlowRowLabel(rowBucket, flowMode),
+      'columnBucket': etfThemeMatrixColumnLabel(columnBucket),
+      'valuationPercentilePct': _compactNumber(
+        valuationPercentile == null ? null : valuationPercentile! * 100,
+        2,
+      ),
+      'heatPercentilePct': _compactNumber(
+        heatPercentile == null ? null : heatPercentile! * 100,
+        2,
+      ),
+      'shareFlowScore': _compactNumber(shareFlowScore, 2),
+      'intradayFlowScore': _compactNumber(intradayFlowScore, 2),
+      'turnoverYi': _compactNumber(turnoverAmount / 100000000),
+      'mainNetFlowYi': _compactNumber(intradayMainNetFlow / 100000000),
+      'disclosedNetShareFlowYi': _compactNumber(disclosedNetShareFlowYi),
+      'estimatedShareChangeYi': _compactNumber(
+        estimatedShareChange / 100000000,
+      ),
+      'confidencePct': _compactNumber(confidence * 100, 0),
+      'representativeEtfs': representativeEtfs
+          .take(5)
+          .map((item) => item.toCompactPromptJson())
+          .toList(),
+      'evidenceLines': evidenceLines
+          .take(5)
+          .map((line) => _compactPromptText(line, 120))
+          .toList(),
+    };
+  }
+
+  factory EtfThemeSignal.fromJson(Map<String, dynamic> json) {
+    return EtfThemeSignal(
+      themeKey: nonEmptyOrFallback(json['themeKey']?.toString(), 'other'),
+      themeName: nonEmptyOrFallback(json['themeName']?.toString(), '其他'),
+      indexCode: json['indexCode']?.toString() ?? '',
+      indexName: json['indexName']?.toString() ?? '',
+      flowMode: etfFlowModeFromId(json['flowMode']?.toString()),
+      rowBucket: etfThemeFlowRowFromId(json['rowBucket']?.toString()),
+      columnBucket: etfThemeMatrixColumnFromId(
+        json['columnBucket']?.toString(),
+      ),
+      valuationPercentile: tryParseNum(json['valuationPercentile']),
+      heatPercentile: tryParseNum(json['heatPercentile']),
+      shareFlowScore: tryParseNum(json['shareFlowScore']) ?? 0,
+      intradayFlowScore: tryParseNum(json['intradayFlowScore']) ?? 0,
+      turnoverAmount: tryParseNum(json['turnoverAmount']) ?? 0,
+      intradayMainNetFlow: tryParseNum(json['intradayMainNetFlow']) ?? 0,
+      disclosedNetShareFlowYi: tryParseNum(json['disclosedNetShareFlowYi']),
+      estimatedShareChange: tryParseNum(json['estimatedShareChange']) ?? 0,
+      confidence: tryParseNum(json['confidence']) ?? 0,
+      score: tryParseNum(json['score']) ?? 0,
+      representativeEtfs:
+          (json['representativeEtfs'] as List<dynamic>? ?? <dynamic>[])
+              .whereType<Map>()
+              .map((entry) {
+                return EtfFlowItem.fromJson(Map<String, dynamic>.from(entry));
+              })
+              .toList(),
+      evidenceLines: stringListFromJson(json['evidenceLines']),
+      sourceStatuses: (json['sourceStatuses'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map((entry) {
+            return SourceStatus.fromJson(Map<String, dynamic>.from(entry));
+          })
+          .toList(),
+    );
+  }
+}
+
+class EtfTopicSignal {
+  const EtfTopicSignal({
+    required this.key,
+    required this.name,
+    required this.boardCode,
+    required this.rowBucket,
+    required this.styleColumn,
+    this.sourceLabel = '',
+    this.mainNetFlowYuan = 0,
+    this.turnoverAmountYuan = 0,
+    this.changePct,
+    this.recent60ReturnPct,
+    this.oneYearReturnPct,
+    this.return1yPct,
+    this.yearToDateReturnPct,
+    this.valuationPercentile,
+    this.positionPercentile,
+    this.valuationPositionPct,
+    this.heatPercentile,
+    this.shareFlowScore,
+    this.shareChangePct5d,
+    this.shareChangeValueYuan5d,
+    this.coverageStatus = EtfTopicCoverageStatus.complete,
+    this.flowSourceLabel = '',
+    this.score = 0,
+    this.representativeEtfs = const <EtfFlowItem>[],
+  });
+
+  final String key;
+  final String name;
+  final String boardCode;
+  final String sourceLabel;
+  final double mainNetFlowYuan;
+  final double turnoverAmountYuan;
+  final double? changePct;
+  final double? recent60ReturnPct;
+  final double? oneYearReturnPct;
+  final double? return1yPct;
+  final double? yearToDateReturnPct;
+  final double? valuationPercentile;
+  final double? positionPercentile;
+  final double? valuationPositionPct;
+  final double? heatPercentile;
+  final double? shareFlowScore;
+  final double? shareChangePct5d;
+  final double? shareChangeValueYuan5d;
+  final EtfTopicCoverageStatus coverageStatus;
+  final String flowSourceLabel;
+  final EtfThemeFlowRow rowBucket;
+  final EtfTopicStyleColumn styleColumn;
+  final double score;
+  final List<EtfFlowItem> representativeEtfs;
+
+  String get displayName => name.trim().isEmpty ? boardCode : name;
+
+  bool get isInflow => mainNetFlowYuan > 0;
+
+  EtfTopicSignal copyWith({
+    String? key,
+    String? name,
+    String? boardCode,
+    String? sourceLabel,
+    double? mainNetFlowYuan,
+    double? turnoverAmountYuan,
+    double? changePct,
+    double? recent60ReturnPct,
+    double? oneYearReturnPct,
+    double? return1yPct,
+    Object? yearToDateReturnPct = _copySentinel,
+    Object? valuationPercentile = _copySentinel,
+    Object? positionPercentile = _copySentinel,
+    Object? valuationPositionPct = _copySentinel,
+    Object? heatPercentile = _copySentinel,
+    Object? shareFlowScore = _copySentinel,
+    Object? shareChangePct5d = _copySentinel,
+    Object? shareChangeValueYuan5d = _copySentinel,
+    EtfTopicCoverageStatus? coverageStatus,
+    String? flowSourceLabel,
+    EtfThemeFlowRow? rowBucket,
+    EtfTopicStyleColumn? styleColumn,
+    double? score,
+    List<EtfFlowItem>? representativeEtfs,
+  }) {
+    return EtfTopicSignal(
+      key: key ?? this.key,
+      name: name ?? this.name,
+      boardCode: boardCode ?? this.boardCode,
+      sourceLabel: sourceLabel ?? this.sourceLabel,
+      mainNetFlowYuan: mainNetFlowYuan ?? this.mainNetFlowYuan,
+      turnoverAmountYuan: turnoverAmountYuan ?? this.turnoverAmountYuan,
+      changePct: changePct ?? this.changePct,
+      recent60ReturnPct: recent60ReturnPct ?? this.recent60ReturnPct,
+      oneYearReturnPct: oneYearReturnPct ?? this.oneYearReturnPct,
+      return1yPct: return1yPct ?? this.return1yPct,
+      yearToDateReturnPct: identical(yearToDateReturnPct, _copySentinel)
+          ? this.yearToDateReturnPct
+          : yearToDateReturnPct as double?,
+      valuationPercentile: identical(valuationPercentile, _copySentinel)
+          ? this.valuationPercentile
+          : valuationPercentile as double?,
+      positionPercentile: identical(positionPercentile, _copySentinel)
+          ? this.positionPercentile
+          : positionPercentile as double?,
+      valuationPositionPct: identical(valuationPositionPct, _copySentinel)
+          ? this.valuationPositionPct
+          : valuationPositionPct as double?,
+      heatPercentile: identical(heatPercentile, _copySentinel)
+          ? this.heatPercentile
+          : heatPercentile as double?,
+      shareFlowScore: identical(shareFlowScore, _copySentinel)
+          ? this.shareFlowScore
+          : shareFlowScore as double?,
+      shareChangePct5d: identical(shareChangePct5d, _copySentinel)
+          ? this.shareChangePct5d
+          : shareChangePct5d as double?,
+      shareChangeValueYuan5d: identical(shareChangeValueYuan5d, _copySentinel)
+          ? this.shareChangeValueYuan5d
+          : shareChangeValueYuan5d as double?,
+      coverageStatus: coverageStatus ?? this.coverageStatus,
+      flowSourceLabel: flowSourceLabel ?? this.flowSourceLabel,
+      rowBucket: rowBucket ?? this.rowBucket,
+      styleColumn: styleColumn ?? this.styleColumn,
+      score: score ?? this.score,
+      representativeEtfs: representativeEtfs ?? this.representativeEtfs,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'key': key,
+      'name': name,
+      'boardCode': boardCode,
+      'sourceLabel': sourceLabel,
+      'mainNetFlowYuan': _compactNumber(mainNetFlowYuan, 0),
+      'turnoverAmountYuan': _compactNumber(turnoverAmountYuan, 0),
+      'changePct': _compactNumber(changePct, 2),
+      'recent60ReturnPct': _compactNumber(recent60ReturnPct, 2),
+      'oneYearReturnPct': _compactNumber(oneYearReturnPct, 2),
+      'return1yPct': _compactNumber(return1yPct, 2),
+      'yearToDateReturnPct': _compactNumber(yearToDateReturnPct, 2),
+      'valuationPercentile': _compactNumber(valuationPercentile, 4),
+      'positionPercentile': _compactNumber(positionPercentile, 4),
+      'valuationPositionPct': _compactNumber(valuationPositionPct, 4),
+      'heatPercentile': _compactNumber(heatPercentile, 4),
+      'shareFlowScore': _compactNumber(shareFlowScore, 4),
+      'shareChangePct5d': _compactNumber(shareChangePct5d, 4),
+      'shareChangeValueYuan5d': _compactNumber(shareChangeValueYuan5d, 0),
+      'coverageStatus': etfTopicCoverageStatusId(coverageStatus),
+      'flowSourceLabel': flowSourceLabel,
+      'rowBucket': etfThemeFlowRowId(rowBucket),
+      'styleColumn': etfTopicStyleColumnId(styleColumn),
+      'score': _compactNumber(score, 4),
+      'representativeEtfs': representativeEtfs
+          .map((item) => item.toJson())
+          .toList(),
+    };
+  }
+
+  Map<String, dynamic> toCompactPromptJson() {
+    return <String, dynamic>{
+      'name': displayName,
+      'boardCode': boardCode,
+      'source': sourceLabel,
+      'flow': etfTopicFlowRowLabel(rowBucket),
+      'style': etfTopicStyleColumnLabel(styleColumn),
+      'mainNetFlowYi': _compactNumber(mainNetFlowYuan / 100000000),
+      'turnoverYi': _compactNumber(turnoverAmountYuan / 100000000),
+      'changePct': _compactNumber(changePct, 2),
+      'recent60ReturnPct': _compactNumber(recent60ReturnPct, 2),
+      'oneYearReturnPct': _compactNumber(oneYearReturnPct, 2),
+      'return1yPct': _compactNumber(return1yPct, 2),
+      'yearToDateReturnPct': _compactNumber(yearToDateReturnPct, 2),
+      'positionPercentile': _compactNumber(positionPercentile, 4),
+      'valuationPositionPct': _compactNumber(valuationPositionPct, 4),
+      'heatPercentile': _compactNumber(heatPercentile, 4),
+      'shareFlowScore': _compactNumber(shareFlowScore, 4),
+      'shareChangePct5d': _compactNumber(shareChangePct5d, 4),
+      'shareChangeValueYi5d': _compactNumber(
+        (shareChangeValueYuan5d ?? 0) / 100000000,
+      ),
+      'coverageStatus': etfTopicCoverageStatusLabel(coverageStatus),
+      'flowSource': flowSourceLabel,
+      'representativeEtfs': representativeEtfs
+          .take(4)
+          .map((item) => item.toCompactPromptJson())
+          .toList(),
+    };
+  }
+
+  factory EtfTopicSignal.fromJson(Map<String, dynamic> json) {
+    return EtfTopicSignal(
+      key: nonEmptyOrFallback(json['key']?.toString(), 'topic'),
+      name: nonEmptyOrFallback(json['name']?.toString(), '题材'),
+      boardCode: json['boardCode']?.toString() ?? '',
+      sourceLabel: json['sourceLabel']?.toString() ?? '',
+      mainNetFlowYuan: tryParseNum(json['mainNetFlowYuan']) ?? 0,
+      turnoverAmountYuan: tryParseNum(json['turnoverAmountYuan']) ?? 0,
+      changePct: tryParseNum(json['changePct']),
+      recent60ReturnPct: tryParseNum(json['recent60ReturnPct']),
+      oneYearReturnPct: tryParseNum(json['oneYearReturnPct']),
+      return1yPct: tryParseNum(json['return1yPct']),
+      yearToDateReturnPct: tryParseNum(json['yearToDateReturnPct']),
+      valuationPercentile: tryParseNum(json['valuationPercentile']),
+      positionPercentile: tryParseNum(json['positionPercentile']),
+      valuationPositionPct: tryParseNum(json['valuationPositionPct']),
+      heatPercentile: tryParseNum(json['heatPercentile']),
+      shareFlowScore: tryParseNum(json['shareFlowScore']),
+      shareChangePct5d: tryParseNum(json['shareChangePct5d']),
+      shareChangeValueYuan5d: tryParseNum(json['shareChangeValueYuan5d']),
+      coverageStatus: etfTopicCoverageStatusFromId(
+        json['coverageStatus']?.toString(),
+      ),
+      flowSourceLabel: json['flowSourceLabel']?.toString() ?? '',
+      rowBucket: etfThemeFlowRowFromId(json['rowBucket']?.toString()),
+      styleColumn: etfTopicStyleColumnFromId(json['styleColumn']?.toString()),
+      score: tryParseNum(json['score']) ?? 0,
+      representativeEtfs:
+          (json['representativeEtfs'] as List<dynamic>? ?? <dynamic>[])
+              .whereType<Map>()
+              .map((entry) {
+                return EtfFlowItem.fromJson(Map<String, dynamic>.from(entry));
+              })
+              .toList(),
     );
   }
 }
@@ -1175,6 +2063,8 @@ class EtfFlowSnapshotSummary {
     required this.themes,
     required this.buckets,
     required this.digest,
+    this.topicSignals = const <EtfTopicSignal>[],
+    this.themeSignals = const <EtfThemeSignal>[],
     this.sourceStatuses = const <SourceStatus>[],
   });
 
@@ -1189,6 +2079,8 @@ class EtfFlowSnapshotSummary {
   final List<EtfThemeFlow> themes;
   final Map<EtfFlowBucket, List<EtfFlowItem>> buckets;
   final EtfFlowDigest digest;
+  final List<EtfTopicSignal> topicSignals;
+  final List<EtfThemeSignal> themeSignals;
   final List<SourceStatus> sourceStatuses;
 
   DateTime get updatedAt => DateTime.tryParse(updatedAtIso) ?? DateTime.now();
@@ -1203,6 +2095,46 @@ class EtfFlowSnapshotSummary {
     return buckets[bucket] ?? const <EtfFlowItem>[];
   }
 
+  List<EtfTopicSignal> topicSignalsForCell(
+    EtfThemeFlowRow row,
+    EtfTopicStyleColumn column,
+  ) {
+    final signals = topicSignals
+        .where(
+          (signal) =>
+              signal.coverageStatus == EtfTopicCoverageStatus.complete &&
+              signal.valuationPositionPct != null &&
+              signal.return1yPct != null &&
+              signal.rowBucket == row &&
+              signal.styleColumn == column,
+        )
+        .toList();
+    signals.sort((left, right) => right.score.compareTo(left.score));
+    return signals;
+  }
+
+  List<EtfThemeSignal> themeSignalsForMode(EtfFlowMode mode) {
+    final signals = themeSignals
+        .where((signal) => signal.flowMode == mode)
+        .toList();
+    signals.sort((left, right) => right.score.compareTo(left.score));
+    return signals;
+  }
+
+  List<EtfThemeSignal> themeSignalsForCell(
+    EtfFlowMode mode,
+    EtfThemeFlowRow row,
+    EtfThemeMatrixColumn column,
+  ) {
+    final signals = themeSignalsForMode(mode)
+        .where(
+          (signal) => signal.rowBucket == row && signal.columnBucket == column,
+        )
+        .toList();
+    signals.sort((left, right) => right.score.compareTo(left.score));
+    return signals;
+  }
+
   EtfFlowSnapshotSummary copyWith({
     String? updatedAtIso,
     int? totalCount,
@@ -1215,6 +2147,8 @@ class EtfFlowSnapshotSummary {
     List<EtfThemeFlow>? themes,
     Map<EtfFlowBucket, List<EtfFlowItem>>? buckets,
     EtfFlowDigest? digest,
+    List<EtfTopicSignal>? topicSignals,
+    List<EtfThemeSignal>? themeSignals,
     List<SourceStatus>? sourceStatuses,
   }) {
     return EtfFlowSnapshotSummary(
@@ -1229,6 +2163,8 @@ class EtfFlowSnapshotSummary {
       themes: themes ?? this.themes,
       buckets: buckets ?? this.buckets,
       digest: digest ?? this.digest,
+      topicSignals: topicSignals ?? this.topicSignals,
+      themeSignals: themeSignals ?? this.themeSignals,
       sourceStatuses: sourceStatuses ?? this.sourceStatuses,
     );
   }
@@ -1244,6 +2180,8 @@ class EtfFlowSnapshotSummary {
       'inflowCount': inflowCount,
       'outflowCount': outflowCount,
       'themes': themes.map((theme) => theme.toJson()).toList(),
+      'topicSignals': topicSignals.map((signal) => signal.toJson()).toList(),
+      'themeSignals': themeSignals.map((signal) => signal.toJson()).toList(),
       'buckets': <String, dynamic>{
         for (final bucket in etfFlowBucketOrder)
           etfFlowBucketId(bucket): bucketItems(
@@ -1271,6 +2209,16 @@ class EtfFlowSnapshotSummary {
       'themes': themes.take(10).map((theme) {
         return theme.toCompactPromptJson();
       }).toList(),
+      'topicSignals': topicSignals
+          .take(18)
+          .map((signal) => signal.toCompactPromptJson())
+          .toList(),
+      'themeSignals': <String, dynamic>{
+        for (final mode in etfFlowModeOrder)
+          etfFlowModeLabel(mode): themeSignalsForMode(
+            mode,
+          ).take(12).map((signal) => signal.toCompactPromptJson()).toList(),
+      },
       'buckets': <String, dynamic>{
         for (final bucket in etfFlowBucketOrder)
           etfFlowBucketLabel(bucket): bucketItems(
@@ -1312,6 +2260,18 @@ class EtfFlowSnapshotSummary {
             return EtfThemeFlow.fromJson(Map<String, dynamic>.from(entry));
           })
           .toList(),
+      topicSignals: (json['topicSignals'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map((entry) {
+            return EtfTopicSignal.fromJson(Map<String, dynamic>.from(entry));
+          })
+          .toList(),
+      themeSignals: (json['themeSignals'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map((entry) {
+            return EtfThemeSignal.fromJson(Map<String, dynamic>.from(entry));
+          })
+          .toList(),
       buckets: <EtfFlowBucket, List<EtfFlowItem>>{
         for (final bucket in etfFlowBucketOrder)
           bucket:
@@ -1351,6 +2311,8 @@ class EtfFlowSnapshot {
     required this.themes,
     required this.buckets,
     required this.digest,
+    this.topicSignals = const <EtfTopicSignal>[],
+    this.themeSignals = const <EtfThemeSignal>[],
     this.sourceStatuses = const <SourceStatus>[],
   });
 
@@ -1359,6 +2321,8 @@ class EtfFlowSnapshot {
   final List<EtfThemeFlow> themes;
   final Map<EtfFlowBucket, List<EtfFlowItem>> buckets;
   final EtfFlowDigest digest;
+  final List<EtfTopicSignal> topicSignals;
+  final List<EtfThemeSignal> themeSignals;
   final List<SourceStatus> sourceStatuses;
 
   EtfFlowSnapshot copyWith({
@@ -1367,6 +2331,8 @@ class EtfFlowSnapshot {
     List<EtfThemeFlow>? themes,
     Map<EtfFlowBucket, List<EtfFlowItem>>? buckets,
     EtfFlowDigest? digest,
+    List<EtfTopicSignal>? topicSignals,
+    List<EtfThemeSignal>? themeSignals,
     List<SourceStatus>? sourceStatuses,
   }) {
     return EtfFlowSnapshot(
@@ -1375,6 +2341,8 @@ class EtfFlowSnapshot {
       themes: themes ?? this.themes,
       buckets: buckets ?? this.buckets,
       digest: digest ?? this.digest,
+      topicSignals: topicSignals ?? this.topicSignals,
+      themeSignals: themeSignals ?? this.themeSignals,
       sourceStatuses: sourceStatuses ?? this.sourceStatuses,
     );
   }
@@ -1403,6 +2371,8 @@ class EtfFlowSnapshot {
           .where((item) => (item.intradayMainNetFlow ?? 0) < 0)
           .length,
       themes: themes.take(30).toList(),
+      topicSignals: topicSignals.toList(),
+      themeSignals: themeSignals.take(80).toList(),
       buckets: <EtfFlowBucket, List<EtfFlowItem>>{
         for (final bucket in etfFlowBucketOrder)
           bucket: (buckets[bucket] ?? const <EtfFlowItem>[])
@@ -2361,7 +3331,8 @@ class MainlineMarketContext {
     return MainlineMarketContext(
       summary: json['summary']?.toString() ?? '',
       fundSnapshotDateLabel: json['fundSnapshotDateLabel']?.toString() ?? '',
-      marketSnapshotDateLabel: json['marketSnapshotDateLabel']?.toString() ?? '',
+      marketSnapshotDateLabel:
+          json['marketSnapshotDateLabel']?.toString() ?? '',
       sectorName: json['sectorName']?.toString() ?? '',
       sectorChangePct: tryParseNum(json['sectorChangePct']),
       sectorLeaderName: json['sectorLeaderName']?.toString() ?? '',
@@ -2394,11 +3365,13 @@ class MainlineMarketInput {
   final List<RepresentativeStock> holdingFocusStocks;
   final List<RepresentativeStock> sectorLeaderStocks;
 
-  DateTime? get marketUpdatedAt =>
-      marketUpdatedAtIso.trim().isEmpty ? null : DateTime.tryParse(marketUpdatedAtIso);
+  DateTime? get marketUpdatedAt => marketUpdatedAtIso.trim().isEmpty
+      ? null
+      : DateTime.tryParse(marketUpdatedAtIso);
 
-  DateTime? get fundUpdatedAt =>
-      fundUpdatedAtIso.trim().isEmpty ? null : DateTime.tryParse(fundUpdatedAtIso);
+  DateTime? get fundUpdatedAt => fundUpdatedAtIso.trim().isEmpty
+      ? null
+      : DateTime.tryParse(fundUpdatedAtIso);
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
@@ -2406,8 +3379,12 @@ class MainlineMarketInput {
       'marketUpdatedAtIso': marketUpdatedAtIso,
       'fundUpdatedAtIso': fundUpdatedAtIso,
       'holdingQuotes': holdingQuotes.map((quote) => quote.toJson()).toList(),
-      'holdingFocusStocks': holdingFocusStocks.map((stock) => stock.toJson()).toList(),
-      'sectorLeaderStocks': sectorLeaderStocks.map((stock) => stock.toJson()).toList(),
+      'holdingFocusStocks': holdingFocusStocks
+          .map((stock) => stock.toJson())
+          .toList(),
+      'sectorLeaderStocks': sectorLeaderStocks
+          .map((stock) => stock.toJson())
+          .toList(),
     };
   }
 }
@@ -2720,8 +3697,7 @@ class MainlineFundSignalSnapshot {
       fundType: json['fundType']?.toString() ?? '',
       capability: mainlineDataCapabilityFromId(json['capability']?.toString()),
       status: mainlineSignalStatusFromId(json['status']?.toString()),
-      marketState:
-          mainlineMarketStateFromId(json['marketState']?.toString()),
+      marketState: mainlineMarketStateFromId(json['marketState']?.toString()),
       conclusion: json['conclusion']?.toString() ?? '',
       rationale: json['rationale']?.toString() ?? '',
       navPointCount: intFromJson(json['navPointCount']),

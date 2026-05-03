@@ -81,6 +81,10 @@ abstract class AppStore {
   Future<void> saveCachedEtfFlowSnapshotSummary(
     EtfFlowSnapshotSummary? summary,
   );
+
+  Future<Map<String, EtfShareBaseline>> loadEtfShareBaselines();
+
+  Future<void> saveEtfShareBaselines(Map<String, EtfShareBaseline> baselines);
 }
 
 abstract class FundRepository {
@@ -104,7 +108,10 @@ abstract class BriefRepository {
 }
 
 abstract class EtfFlowRepository {
-  Future<EtfFlowSnapshot> fetchSnapshot();
+  Future<EtfFlowSnapshot> fetchSnapshot({
+    Map<String, EtfShareBaseline> shareBaselines =
+        const <String, EtfShareBaseline>{},
+  });
 }
 
 class SharedPrefsAppStore implements AppStore {
@@ -125,7 +132,8 @@ class SharedPrefsAppStore implements AppStore {
   static const String _sectorBriefChatPrefix = 'brief_chat_v1_';
   static const String _sectorBriefChatSessionsPrefix =
       'brief_chat_sessions_v1_';
-  static const String _etfFlowSummaryKey = 'etf_flow_summary_v1';
+  static const String _etfFlowSummaryKey = 'etf_flow_summary_v7';
+  static const String _etfShareBaselinesKey = 'etf_share_baselines_v1';
   static const String _legacyApiKeySecureKey = 'api_key_v1';
   static const String _apiKeySecurePrefix = 'api_key_v2_';
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
@@ -371,7 +379,9 @@ class SharedPrefsAppStore implements AppStore {
     InvestmentSector sector = InvestmentSector.cpo,
   }) async {
     final prefs = await _prefs;
-    final raw = prefs.getString(_sectorKey(_sectorMainlineSelectedPrefix, sector));
+    final raw = prefs.getString(
+      _sectorKey(_sectorMainlineSelectedPrefix, sector),
+    );
     final code = raw?.trim() ?? '';
     return code.isEmpty ? null : code;
   }
@@ -544,6 +554,48 @@ class SharedPrefsAppStore implements AppStore {
       return;
     }
     await prefs.setString(_etfFlowSummaryKey, summary.encode());
+  }
+
+  @override
+  Future<Map<String, EtfShareBaseline>> loadEtfShareBaselines() async {
+    final prefs = await _prefs;
+    final raw = prefs.getString(_etfShareBaselinesKey);
+    if (raw == null || raw.isEmpty) {
+      return <String, EtfShareBaseline>{};
+    }
+    try {
+      final decoded = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      final baselines = <String, EtfShareBaseline>{};
+      decoded.forEach((key, value) {
+        if (value is Map) {
+          final baseline = EtfShareBaseline.fromJson(
+            Map<String, dynamic>.from(value),
+          );
+          final code = baseline.code.trim().isEmpty ? key : baseline.code;
+          if (code.trim().isNotEmpty && baseline.estimatedShares > 0) {
+            baselines[code] = baseline;
+          }
+        }
+      });
+      return baselines;
+    } catch (_) {
+      return <String, EtfShareBaseline>{};
+    }
+  }
+
+  @override
+  Future<void> saveEtfShareBaselines(
+    Map<String, EtfShareBaseline> baselines,
+  ) async {
+    final prefs = await _prefs;
+    if (baselines.isEmpty) {
+      await prefs.remove(_etfShareBaselinesKey);
+      return;
+    }
+    final encoded = <String, dynamic>{
+      for (final entry in baselines.entries) entry.key: entry.value.toJson(),
+    };
+    await prefs.setString(_etfShareBaselinesKey, jsonEncode(encoded));
   }
 
   String _sectorKey(String prefix, InvestmentSector sector) {
