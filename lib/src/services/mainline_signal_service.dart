@@ -18,8 +18,11 @@ class MainlineSignalService {
     final latestNav = snapshot.latestNav ?? latestPoint?.unitNav;
     final latestNavDate = snapshot.latestNavDate ?? latestPoint?.date;
     final latestChangePct =
-        snapshot.estimatedChangePct ?? snapshot.dailyReturn ?? _latestPointChangePct(history);
+        snapshot.estimatedChangePct ??
+        snapshot.dailyReturn ??
+        _latestPointChangePct(history);
     final capability = _capabilityForCount(history.length);
+    final thresholds = _thresholdsFor(history, snapshot.type);
 
     if (history.length < 2 || latestNav == null || latestNav <= 0) {
       return MainlineFundSignalSnapshot(
@@ -49,7 +52,7 @@ class MainlineSignalService {
       );
     }
 
-    final metrics = _buildMetrics(history, latestNav);
+    final metrics = _buildMetrics(history, latestNav, thresholds);
     final marketState = _resolveMarketState(
       metrics: metrics,
       capability: capability,
@@ -72,9 +75,12 @@ class MainlineSignalService {
       marketState,
       latestChangePct,
       capability,
+      marketContext,
     );
     final fullSignal = capability == MainlineDataCapability.full;
-    final backtests = fullSignal ? _buildBacktests(history) : const <MainlineBacktestSummary>[];
+    final backtests = fullSignal
+        ? _buildBacktests(history, thresholds)
+        : const <MainlineBacktestSummary>[];
     final trades = fullSignal
         ? backtests.expand((summary) => summary.records).toList()
         : const <MainlineTradeRecord>[];
@@ -87,7 +93,12 @@ class MainlineSignalService {
       status: status,
       marketState: marketState,
       conclusion: _conclusionForState(marketState, status, capability),
-      rationale: _rationaleForStatus(metrics, status, marketState, marketContext),
+      rationale: _rationaleForStatus(
+        metrics,
+        status,
+        marketState,
+        marketContext,
+      ),
       navPointCount: history.length,
       latestNav: latestNav,
       latestNavDate: latestNavDate,
@@ -132,7 +143,7 @@ class MainlineSignalService {
     if (history.length < 2) {
       return const <MainlineBacktestSummary>[];
     }
-    return _buildBacktests(history);
+    return _buildBacktests(history, _thresholdsFor(history, snapshot.type));
   }
 
   MainlineDataCapability _capabilityForCount(int count) {
@@ -148,7 +159,11 @@ class MainlineSignalService {
     return MainlineDataCapability.basicOnly;
   }
 
-  _MainlineMetrics _buildMetrics(List<FundNavPoint> history, double latestNav) {
+  _MainlineMetrics _buildMetrics(
+    List<FundNavPoint> history,
+    double latestNav,
+    _MainlineThresholds thresholds,
+  ) {
     final window250 = _lastPoints(history, 250);
     final window120 = _lastPoints(history, 120);
     final window60 = _lastPoints(history, 60);
@@ -165,13 +180,22 @@ class MainlineSignalService {
     final fiveDayReturn = _returnPct(window5);
     final goldenCross = _isGoldenCross(history);
 
-    final oversoldSignal = (drawdown120 ?? 0) > 18 && (fiveDayReturn ?? 0) < -4;
-    final overheatedSignal = (percentile250 ?? 0) > 82 || (momentum20 ?? 0) > 12;
-    final startingSignal = goldenCross || ((momentum20 ?? 0) > 5 && (momentum60 ?? 0) > 0);
-    final safeSignal = (percentile250 ?? 100) < 35 && (drawdown120 ?? 0) < 18;
+    final oversoldSignal =
+        (drawdown120 ?? 0) > thresholds.oversoldDrawdownPct &&
+        (fiveDayReturn ?? 0) < -thresholds.oversoldFiveDayDropPct;
+    final overheatedSignal =
+        (percentile250 ?? 0) > thresholds.overheatedPercentile ||
+        (momentum20 ?? 0) > thresholds.overheatedMomentum20Pct;
+    final startingSignal =
+        goldenCross ||
+        ((momentum20 ?? 0) > thresholds.startMomentum20Pct &&
+            (momentum60 ?? 0) > thresholds.startMomentum60Pct);
+    final safeSignal =
+        (percentile250 ?? 100) < thresholds.safePercentile &&
+        (drawdown120 ?? 0) < thresholds.oversoldDrawdownPct;
     final trendBroken = ma20 != null && ma60 != null && ma20 < ma60;
     final holdingSignal =
-        _hasRecentStart(history) && !oversoldSignal && !trendBroken;
+        _hasRecentStart(history, thresholds) && !oversoldSignal && !trendBroken;
 
     return _MainlineMetrics(
       latestNav: latestNav,
@@ -267,6 +291,7 @@ class MainlineSignalService {
     MainlineMarketState marketState,
     double? latestChangePct,
     MainlineDataCapability capability,
+    MainlineMarketContext marketContext,
   ) {
     if (capability == MainlineDataCapability.basicOnly) {
       return const <MainlineSignalCard>[];
@@ -314,7 +339,7 @@ class MainlineSignalService {
         title: mainlineMarketStateLabel(marketState),
         caption: _marketStateCaption(marketState),
         tone: _toneForMarketState(marketState),
-        score: metrics.percentile250,
+        score: _mainlineGeneScore(metrics, marketContext),
       ),
       MainlineSignalCard(
         label: '价格信号',
@@ -326,7 +351,9 @@ class MainlineSignalService {
         caption: latestChangePct == null
             ? '未获取最新涨跌'
             : '最新涨跌 ${_signedNumber(latestChangePct)}%',
-        tone: latestChangePct == null || latestChangePct >= 0 ? 'positive' : 'warning',
+        tone: latestChangePct == null || latestChangePct >= 0
+            ? 'positive'
+            : 'warning',
         score: latestChangePct,
       ),
       MainlineSignalCard(
@@ -378,11 +405,11 @@ class MainlineSignalService {
   String _marketStateCaption(MainlineMarketState state) {
     switch (state) {
       case MainlineMarketState.highPositionStrong:
-        return '位置很高但趋势仍未走坏';
+        return '位置很高但趋势/板块仍有共振';
       case MainlineMarketState.trueOverheated:
         return '位置高且趋势开始降温';
       case MainlineMarketState.trendStarting:
-        return '趋势刚刚重新转强';
+        return '趋势刚刚重新转强，等待共振确认';
       case MainlineMarketState.trendHolding:
         return '启动后仍在持有观察区';
       case MainlineMarketState.lowRepair:
@@ -446,7 +473,9 @@ class MainlineSignalService {
       parts.add('120日回撤 ${_signedNumber(metrics.drawdown120)}%');
     }
     if (metrics.ma20 != null && metrics.ma60 != null) {
-      parts.add('MA20 ${_signedNumber(metrics.ma20)} / MA60 ${_signedNumber(metrics.ma60)}');
+      parts.add(
+        'MA20 ${_signedNumber(metrics.ma20)} / MA60 ${_signedNumber(metrics.ma60)}',
+      );
     }
     if (marketContext.summary.trim().isNotEmpty) {
       parts.add(marketContext.summary);
@@ -455,14 +484,19 @@ class MainlineSignalService {
     return '${mainlineMarketStateLabel(marketState)}已按趋势状态与交易动作分层裁决，规则信号为${mainlineSignalStatusLabel(status)}$suffix。';
   }
 
-  String _riskLabel(_MainlineMetrics metrics, MainlineSignalStatus status, MainlineMarketState marketState) {
+  String _riskLabel(
+    _MainlineMetrics metrics,
+    MainlineSignalStatus status,
+    MainlineMarketState marketState,
+  ) {
     if (status == MainlineSignalStatus.oversold) {
       return '偏高';
     }
     if (marketState == MainlineMarketState.trueOverheated) {
       return '过热';
     }
-    if (marketState == MainlineMarketState.highPositionStrong || metrics.overheatedSignal) {
+    if (marketState == MainlineMarketState.highPositionStrong ||
+        metrics.overheatedSignal) {
       return '偏热';
     }
     if (metrics.drawdown120 != null && metrics.drawdown120! > 18) {
@@ -472,6 +506,38 @@ class MainlineSignalService {
       return '中高';
     }
     return '中等';
+  }
+
+  double _mainlineGeneScore(
+    _MainlineMetrics metrics,
+    MainlineMarketContext marketContext,
+  ) {
+    var score = 50.0;
+    score += ((metrics.momentum20 ?? 0) * 1.5).clamp(-18, 24);
+    score += ((metrics.momentum60 ?? 0) * 0.6).clamp(-16, 22);
+    if (metrics.ma20 != null && metrics.ma60 != null && metrics.ma60! > 0) {
+      score += ((metrics.ma20! / metrics.ma60! - 1) * 100 * 2.0).clamp(-12, 16);
+    }
+    final percentile = metrics.percentile250;
+    if (percentile != null) {
+      if (percentile > 88) {
+        score -= (percentile - 88) * 0.9;
+      } else if (percentile < 35) {
+        score += (35 - percentile) * 0.18;
+      }
+    }
+    score -= ((metrics.volatility20 ?? 0) * 0.7).clamp(0, 8);
+    score -= ((metrics.drawdown120 ?? 0) * 0.25).clamp(0, 12);
+    score += ((marketContext.holdingSyncScore ?? 0) * 0.18).clamp(0, 18);
+    final sectorChange = marketContext.sectorChangePct;
+    if (sectorChange != null) {
+      score += (sectorChange * 1.8).clamp(-10, 10);
+    }
+    final leaderChange = marketContext.sectorLeaderChangePct;
+    if (leaderChange != null) {
+      score += (leaderChange * 0.8).clamp(-8, 8);
+    }
+    return score.clamp(0, 100);
   }
 
   MainlineMarketContext _buildMarketContext({
@@ -549,16 +615,18 @@ class MainlineSignalService {
   }
 
   bool _isTrendUp(_MainlineMetrics metrics) {
-    final maUp = metrics.ma20 != null &&
+    final maUp =
+        metrics.ma20 != null &&
         metrics.ma60 != null &&
         metrics.ma20! >= metrics.ma60!;
-    final momentumUp = (metrics.momentum20 ?? 0) > 0 ||
-        (metrics.momentum60 ?? 0) > 0;
+    final momentumUp =
+        (metrics.momentum20 ?? 0) > 0 || (metrics.momentum60 ?? 0) > 0;
     return maUp && momentumUp;
   }
 
   bool _isTrendBroken(_MainlineMetrics metrics) {
-    final maBroken = metrics.ma20 != null &&
+    final maBroken =
+        metrics.ma20 != null &&
         metrics.ma60 != null &&
         metrics.ma20! < metrics.ma60!;
     final shortCooling = (metrics.fiveDayReturn ?? 0) < -4;
@@ -600,8 +668,9 @@ class MainlineSignalService {
         .where((code) => code.isNotEmpty)
         .toSet();
     if (holdingCodes.isNotEmpty) {
-      score += (quoteCodes.intersection(holdingCodes).length / holdingCodes.length)
-          .clamp(0, 1) *
+      score +=
+          (quoteCodes.intersection(holdingCodes).length / holdingCodes.length)
+              .clamp(0, 1) *
           30;
     }
     if (_isMarketContextStrong(market)) {
@@ -630,7 +699,8 @@ class MainlineSignalService {
     if (sectorQuoteTime.isNotEmpty) {
       return _quoteTimeLabel(sectorQuoteTime);
     }
-    final quoteTime = market?.holdingQuotes
+    final quoteTime =
+        market?.holdingQuotes
             .map((quote) => quote.quoteTime?.trim() ?? '')
             .firstWhere((value) => value.isNotEmpty, orElse: () => '') ??
         '';
@@ -658,7 +728,8 @@ class MainlineSignalService {
         DateTime.fromMillisecondsSinceEpoch(epoch * 1000).toLocal(),
       );
     }
-    if (trimmed.length >= 10 && RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(trimmed)) {
+    if (trimmed.length >= 10 &&
+        RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(trimmed)) {
       return trimmed.substring(0, 10);
     }
     return trimmed;
@@ -779,7 +850,9 @@ class MainlineSignalService {
     return '平稳';
   }
 
-  MainlineCandidateFund? _candidateFromSnapshot(MainlineFundSignalSnapshot snapshot) {
+  MainlineCandidateFund? _candidateFromSnapshot(
+    MainlineFundSignalSnapshot snapshot,
+  ) {
     if (snapshot.capability == MainlineDataCapability.basicOnly) {
       return null;
     }
@@ -817,6 +890,15 @@ class MainlineSignalService {
     if (drawdown120 != null) {
       score -= drawdown120 * 0.45;
     }
+    score += (snapshot.marketContext.holdingSyncScore ?? 0) * 0.18;
+    final sectorChange = snapshot.marketContext.sectorChangePct;
+    if (sectorChange != null) {
+      score += (sectorChange * 1.6).clamp(-8, 8);
+    }
+    final leaderChange = snapshot.marketContext.sectorLeaderChangePct;
+    if (leaderChange != null) {
+      score += (leaderChange * 0.7).clamp(-6, 6);
+    }
     switch (snapshot.status) {
       case MainlineSignalStatus.oversold:
         score += 5;
@@ -842,20 +924,43 @@ class MainlineSignalService {
     return score.round().clamp(0, 100);
   }
 
-  List<MainlineBacktestSummary> _buildBacktests(List<FundNavPoint> history) {
+  List<MainlineBacktestSummary> _buildBacktests(
+    List<FundNavPoint> history,
+    _MainlineThresholds thresholds,
+  ) {
     final rightSide = _runBacktest(
       history,
+      thresholds: thresholds,
       strategyName: '右侧 · 乘胜追击',
-      stance: '趋势确认后跟随',
-      entryCondition: (state) => state.startingSignal,
-      exitCondition: (state) =>
-          state.overheatedSignal || (state.ma20 != null && state.ma60 != null && state.ma20! < state.ma60!),
+      stance: '趋势转强事件跟随',
+      entryCondition: (state) => state.trendStartEvent,
+      exitCondition: (state) {
+        final maBroken =
+            state.ma20 != null &&
+            state.ma60 != null &&
+            state.ma20! < state.ma60!;
+        final momentumBroken =
+            (state.momentum20 ?? 0) < thresholds.exitMomentum20Pct;
+        final overheatCooling =
+            state.overheatedSignal &&
+            (state.fiveDayReturn ?? 0) <
+                -thresholds.overheatCoolingFiveDayDropPct &&
+            (state.momentum20 ?? 0) < 0;
+        final trailingBroken =
+            (state.drawdownFromEntryPeakPct ?? 0) > thresholds.trailingStopPct;
+        return maBroken || momentumBroken || overheatCooling || trailingBroken;
+      },
+      minHoldingDays: thresholds.rightMinHoldingDays,
+      cooldownDays: thresholds.rightCooldownDays,
     );
     final leftSide = _runBacktest(
       history,
+      thresholds: thresholds,
       strategyName: '左侧 · 低估埋伏',
-      stance: '超跌区间分批试水',
-      entryCondition: (state) => state.oversoldSignal && (state.percentile250 ?? 100) < 35,
+      stance: '深跌低位分批试水',
+      entryCondition: (state) =>
+          state.oversoldSignal &&
+          (state.percentile250 ?? 100) < thresholds.safePercentile,
       exitCondition: (state) {
         if (state.percentile250 != null && state.percentile250! >= 60) {
           return true;
@@ -864,49 +969,68 @@ class MainlineSignalService {
           return false;
         }
         final gainPct = (state.nav / state.entryNav! - 1) * 100;
-        return gainPct >= 12;
+        final panicFailed =
+            (state.drawdownFromEntryPeakPct ?? 0) >
+                thresholds.leftFailureStopPct &&
+            (state.momentum20 ?? 0) < 0;
+        return gainPct >= thresholds.leftProfitTakePct || panicFailed;
       },
+      minHoldingDays: thresholds.leftMinHoldingDays,
+      cooldownDays: thresholds.leftCooldownDays,
     );
     return <MainlineBacktestSummary>[rightSide, leftSide];
   }
 
   MainlineBacktestSummary _runBacktest(
     List<FundNavPoint> history, {
+    required _MainlineThresholds thresholds,
     required String strategyName,
     required String stance,
     required bool Function(_MainlineStepState state) entryCondition,
     required bool Function(_MainlineStepState state) exitCondition,
+    required int minHoldingDays,
+    required int cooldownDays,
   }) {
-    final states = _buildStates(history);
+    final states = _buildStates(history, thresholds);
     final records = <MainlineTradeRecord>[];
     _MainlineStepState? openTrade;
+    int? lastExitIndex;
 
     for (var i = 0; i < states.length; i += 1) {
       final state = states[i];
       if (openTrade == null) {
-        if (entryCondition(state) && i + 1 < states.length) {
+        final cooledDown =
+            lastExitIndex == null || i - lastExitIndex >= cooldownDays;
+        if (cooledDown && entryCondition(state) && i + 1 < states.length) {
           final next = states[i + 1];
           openTrade = next.copyWith(
             entryDate: next.date,
             entryNav: next.nav,
+            entryIndex: i + 1,
+            entryPeakNav: next.nav,
           );
         }
         continue;
       }
 
-      final activeState = openTrade.copyWith(
-        latestNav: state.nav,
-        percentile250: state.percentile250,
-        momentum20: state.momentum20,
-        momentum60: state.momentum60,
-        ma20: state.ma20,
-        ma60: state.ma60,
-        oversoldSignal: state.oversoldSignal,
-        overheatedSignal: state.overheatedSignal,
-        startingSignal: state.startingSignal,
-        safeSignal: state.safeSignal,
+      final entryPeak = math.max(
+        openTrade.entryPeakNav ?? openTrade.nav,
+        state.nav,
       );
-      if (exitCondition(activeState) && i + 1 < states.length) {
+      openTrade = openTrade.copyWith(entryPeakNav: entryPeak);
+      final activeState = state.copyWith(
+        entryDate: openTrade.entryDate,
+        entryNav: openTrade.entryNav,
+        entryIndex: openTrade.entryIndex,
+        entryPeakNav: entryPeak,
+      );
+      final holdingDays = _daysBetween(
+        openTrade.entryDate ?? openTrade.date,
+        state.date,
+      );
+      if (holdingDays >= minHoldingDays &&
+          exitCondition(activeState) &&
+          i + 1 < states.length) {
         final exit = states[i + 1];
         records.add(
           _tradeFromState(
@@ -914,9 +1038,11 @@ class MainlineSignalService {
             entry: openTrade,
             exit: exit,
             open: false,
+            costPct: thresholds.roundTripCostPct,
           ),
         );
         openTrade = null;
+        lastExitIndex = i + 1;
       }
     }
 
@@ -927,6 +1053,7 @@ class MainlineSignalService {
           entry: openTrade,
           exit: states.last,
           open: true,
+          costPct: thresholds.roundTripCostPct,
         ),
       );
     }
@@ -937,12 +1064,14 @@ class MainlineSignalService {
     final avgReturn = completed.isEmpty
         ? 0.0
         : completed.map((record) => record.returnPct).reduce((a, b) => a + b) /
-            completed.length;
+              completed.length;
     final avgHoldingDays = completed.isEmpty
         ? 0
-        : (completed.map((record) => record.holdingDays).reduce((a, b) => a + b) /
-                completed.length)
-            .round();
+        : (completed
+                      .map((record) => record.holdingDays)
+                      .reduce((a, b) => a + b) /
+                  completed.length)
+              .round();
     final maxDrawdown = _equityCurveMaxDrawdown(records);
     return MainlineBacktestSummary(
       name: strategyName,
@@ -991,10 +1120,11 @@ class MainlineSignalService {
     required _MainlineStepState entry,
     required _MainlineStepState exit,
     required bool open,
+    required double costPct,
   }) {
     final returnPct = entry.entryNav == null || entry.entryNav! <= 0
         ? 0.0
-        : (exit.nav / entry.entryNav! - 1) * 100;
+        : (exit.nav / entry.entryNav! - 1) * 100 - costPct;
     return MainlineTradeRecord(
       strategyName: strategyName,
       status: open ? '持仓中' : '已完成',
@@ -1006,7 +1136,10 @@ class MainlineSignalService {
     );
   }
 
-  List<_MainlineStepState> _buildStates(List<FundNavPoint> history) {
+  List<_MainlineStepState> _buildStates(
+    List<FundNavPoint> history,
+    _MainlineThresholds thresholds,
+  ) {
     final states = <_MainlineStepState>[];
     for (var i = 0; i < history.length; i += 1) {
       final subHistory = history.sublist(0, i + 1);
@@ -1021,12 +1154,25 @@ class MainlineSignalService {
       final ma60 = _average(window60);
       final momentum20 = _returnPct(window20);
       final momentum60 = _returnPct(window60);
+      final fiveDayReturn = _returnPct(window5);
       final drawdown120 = _drawdownPct(window120);
-      final oversoldSignal = (drawdown120 ?? 0) > 18 && (_returnPct(window5) ?? 0) < -4;
-      final overheatedSignal = (percentile250 ?? 0) > 82 || (momentum20 ?? 0) > 12;
-      final startingSignal = _isGoldenCross(subHistory) ||
-          ((momentum20 ?? 0) > 5 && (momentum60 ?? 0) > 0);
-      final safeSignal = (percentile250 ?? 100) < 35 && (drawdown120 ?? 0) < 18;
+      final oversoldSignal =
+          (drawdown120 ?? 0) > thresholds.oversoldDrawdownPct &&
+          (fiveDayReturn ?? 0) < -thresholds.oversoldFiveDayDropPct;
+      final overheatedSignal =
+          (percentile250 ?? 0) > thresholds.overheatedPercentile ||
+          (momentum20 ?? 0) > thresholds.overheatedMomentum20Pct;
+      final startingSignal =
+          _isGoldenCross(subHistory) ||
+          ((momentum20 ?? 0) > thresholds.startMomentum20Pct &&
+              (momentum60 ?? 0) > thresholds.startMomentum60Pct);
+      final previousStartingSignal = i == 0
+          ? false
+          : states[i - 1].startingSignal;
+      final trendStartEvent = startingSignal && !previousStartingSignal;
+      final safeSignal =
+          (percentile250 ?? 100) < thresholds.safePercentile &&
+          (drawdown120 ?? 0) < thresholds.oversoldDrawdownPct;
       states.add(
         _MainlineStepState(
           date: history[i].date,
@@ -1034,9 +1180,12 @@ class MainlineSignalService {
           percentile250: percentile250,
           momentum20: momentum20,
           momentum60: momentum60,
+          fiveDayReturn: fiveDayReturn,
+          drawdown120: drawdown120,
           oversoldSignal: oversoldSignal,
           overheatedSignal: overheatedSignal,
           startingSignal: startingSignal,
+          trendStartEvent: trendStartEvent,
           safeSignal: safeSignal,
           ma20: ma20,
           ma60: ma60,
@@ -1061,11 +1210,63 @@ class MainlineSignalService {
     return points.sublist(points.length - count);
   }
 
+  _MainlineThresholds _thresholdsFor(
+    List<FundNavPoint> history,
+    String fundType,
+  ) {
+    final volatility20 = _volatilityPct(_lastPoints(history, 20)) ?? 1.2;
+    final volatilityScale = (volatility20 / 1.2).clamp(0.75, 2.4);
+    final type = fundType.toLowerCase();
+    final conservative =
+        type.contains('债') ||
+        type.contains('货币') ||
+        type.contains('短债') ||
+        type.contains('同业存单');
+    final highBeta =
+        type.contains('qdii') ||
+        type.contains('指数') ||
+        type.contains('股票') ||
+        type.contains('科技') ||
+        type.contains('主题') ||
+        type.contains('行业');
+    final betaScale = conservative
+        ? 0.55
+        : highBeta
+        ? 1.2
+        : 1.0;
+    final scale = (volatilityScale * betaScale).clamp(0.55, 2.8);
+    final startMomentum20 = (3.8 * scale).clamp(2.0, 9.0).toDouble();
+    final overheatedMomentum20 = (9.0 * scale).clamp(6.0, 18.0).toDouble();
+    final oversoldDrawdown = (14.0 * scale).clamp(7.0, 30.0).toDouble();
+    final oversoldFiveDayDrop = (3.2 * scale).clamp(1.4, 7.5).toDouble();
+    final trailingStop = (8.0 * scale).clamp(4.0, 18.0).toDouble();
+    return _MainlineThresholds(
+      startMomentum20Pct: startMomentum20,
+      startMomentum60Pct: conservative ? -0.4 : 0.0,
+      overheatedMomentum20Pct: overheatedMomentum20,
+      overheatedPercentile: conservative ? 78 : 86,
+      oversoldDrawdownPct: oversoldDrawdown,
+      oversoldFiveDayDropPct: oversoldFiveDayDrop,
+      safePercentile: conservative ? 40 : 35,
+      exitMomentum20Pct: conservative ? -1.2 : -2.5,
+      overheatCoolingFiveDayDropPct: (2.5 * scale).clamp(1.2, 6.0).toDouble(),
+      trailingStopPct: trailingStop,
+      leftProfitTakePct: (9.0 * scale).clamp(5.0, 16.0).toDouble(),
+      leftFailureStopPct: (7.0 * scale).clamp(3.5, 14.0).toDouble(),
+      rightMinHoldingDays: conservative ? 14 : 20,
+      leftMinHoldingDays: conservative ? 10 : 15,
+      rightCooldownDays: conservative ? 12 : 20,
+      leftCooldownDays: conservative ? 8 : 15,
+      roundTripCostPct: conservative ? 0.15 : 0.8,
+    );
+  }
+
   double? _average(List<FundNavPoint> points) {
     if (points.isEmpty) {
       return null;
     }
-    return points.map((point) => point.unitNav).reduce((a, b) => a + b) / points.length;
+    return points.map((point) => point.unitNav).reduce((a, b) => a + b) /
+        points.length;
   }
 
   double? _returnPct(List<FundNavPoint> points) {
@@ -1101,7 +1302,8 @@ class MainlineSignalService {
       return null;
     }
     final mean = returns.reduce((a, b) => a + b) / returns.length;
-    final variance = returns
+    final variance =
+        returns
             .map((value) => math.pow(value - mean, 2).toDouble())
             .reduce((a, b) => a + b) /
         returns.length;
@@ -1142,8 +1344,12 @@ class MainlineSignalService {
     if (history.length < 61) {
       return false;
     }
-    final previous20 = _average(history.sublist(history.length - 21, history.length - 1));
-    final previous60 = _average(history.sublist(history.length - 61, history.length - 1));
+    final previous20 = _average(
+      history.sublist(history.length - 21, history.length - 1),
+    );
+    final previous60 = _average(
+      history.sublist(history.length - 61, history.length - 1),
+    );
     final current20 = _average(_lastPoints(history, 20));
     final current60 = _average(_lastPoints(history, 60));
     if (previous20 == null ||
@@ -1155,11 +1361,18 @@ class MainlineSignalService {
     return previous20 <= previous60 && current20 > current60;
   }
 
-  bool _hasRecentStart(List<FundNavPoint> history) {
-    final recent = history.length <= 60 ? history : history.sublist(history.length - 60);
+  bool _hasRecentStart(
+    List<FundNavPoint> history,
+    _MainlineThresholds thresholds,
+  ) {
+    final recent = history.length <= 60
+        ? history
+        : history.sublist(history.length - 60);
     return _isGoldenCross(recent) ||
-        ((_returnPct(_lastPoints(recent, 20)) ?? 0) > 5 &&
-            (_returnPct(_lastPoints(recent, 60)) ?? 0) > 0);
+        ((_returnPct(_lastPoints(recent, 20)) ?? 0) >
+                thresholds.startMomentum20Pct &&
+            (_returnPct(_lastPoints(recent, 60)) ?? 0) >
+                thresholds.startMomentum60Pct);
   }
 
   List<MainlineChartPoint> _chartPoints(List<FundNavPoint> history) {
@@ -1170,11 +1383,7 @@ class MainlineSignalService {
       final baseline = _average(window) ?? nav;
       final factor = baseline <= 0 ? nav : nav / baseline;
       points.add(
-        MainlineChartPoint(
-          date: history[i].date,
-          nav: nav,
-          factor: factor,
-        ),
+        MainlineChartPoint(date: history[i].date, nav: nav, factor: factor),
       );
     }
     return points;
@@ -1239,15 +1448,19 @@ class _MainlineStepState {
     required this.percentile250,
     required this.momentum20,
     required this.momentum60,
+    required this.fiveDayReturn,
+    required this.drawdown120,
     required this.oversoldSignal,
     required this.overheatedSignal,
     required this.startingSignal,
+    required this.trendStartEvent,
     required this.safeSignal,
     required this.ma20,
     required this.ma60,
     this.entryDate,
     this.entryNav,
-    this.latestNav,
+    this.entryIndex,
+    this.entryPeakNav,
   });
 
   final String date;
@@ -1255,26 +1468,42 @@ class _MainlineStepState {
   final double? percentile250;
   final double? momentum20;
   final double? momentum60;
+  final double? fiveDayReturn;
+  final double? drawdown120;
   final bool oversoldSignal;
   final bool overheatedSignal;
   final bool startingSignal;
+  final bool trendStartEvent;
   final bool safeSignal;
   final double? ma20;
   final double? ma60;
   final String? entryDate;
   final double? entryNav;
-  final double? latestNav;
+  final int? entryIndex;
+  final double? entryPeakNav;
+
+  double? get drawdownFromEntryPeakPct {
+    final peak = entryPeakNav;
+    if (peak == null || peak <= 0) {
+      return null;
+    }
+    return (peak - nav) / peak * 100;
+  }
 
   _MainlineStepState copyWith({
     String? entryDate,
     double? entryNav,
-    double? latestNav,
+    int? entryIndex,
+    double? entryPeakNav,
     double? percentile250,
     double? momentum20,
     double? momentum60,
+    double? fiveDayReturn,
+    double? drawdown120,
     bool? oversoldSignal,
     bool? overheatedSignal,
     bool? startingSignal,
+    bool? trendStartEvent,
     bool? safeSignal,
     double? ma20,
     double? ma60,
@@ -1285,15 +1514,59 @@ class _MainlineStepState {
       percentile250: percentile250 ?? this.percentile250,
       momentum20: momentum20 ?? this.momentum20,
       momentum60: momentum60 ?? this.momentum60,
+      fiveDayReturn: fiveDayReturn ?? this.fiveDayReturn,
+      drawdown120: drawdown120 ?? this.drawdown120,
       oversoldSignal: oversoldSignal ?? this.oversoldSignal,
       overheatedSignal: overheatedSignal ?? this.overheatedSignal,
       startingSignal: startingSignal ?? this.startingSignal,
+      trendStartEvent: trendStartEvent ?? this.trendStartEvent,
       safeSignal: safeSignal ?? this.safeSignal,
       ma20: ma20 ?? this.ma20,
       ma60: ma60 ?? this.ma60,
       entryDate: entryDate ?? this.entryDate,
       entryNav: entryNav ?? this.entryNav,
-      latestNav: latestNav ?? this.latestNav,
+      entryIndex: entryIndex ?? this.entryIndex,
+      entryPeakNav: entryPeakNav ?? this.entryPeakNav,
     );
   }
+}
+
+class _MainlineThresholds {
+  const _MainlineThresholds({
+    required this.startMomentum20Pct,
+    required this.startMomentum60Pct,
+    required this.overheatedMomentum20Pct,
+    required this.overheatedPercentile,
+    required this.oversoldDrawdownPct,
+    required this.oversoldFiveDayDropPct,
+    required this.safePercentile,
+    required this.exitMomentum20Pct,
+    required this.overheatCoolingFiveDayDropPct,
+    required this.trailingStopPct,
+    required this.leftProfitTakePct,
+    required this.leftFailureStopPct,
+    required this.rightMinHoldingDays,
+    required this.leftMinHoldingDays,
+    required this.rightCooldownDays,
+    required this.leftCooldownDays,
+    required this.roundTripCostPct,
+  });
+
+  final double startMomentum20Pct;
+  final double startMomentum60Pct;
+  final double overheatedMomentum20Pct;
+  final double overheatedPercentile;
+  final double oversoldDrawdownPct;
+  final double oversoldFiveDayDropPct;
+  final double safePercentile;
+  final double exitMomentum20Pct;
+  final double overheatCoolingFiveDayDropPct;
+  final double trailingStopPct;
+  final double leftProfitTakePct;
+  final double leftFailureStopPct;
+  final int rightMinHoldingDays;
+  final int leftMinHoldingDays;
+  final int rightCooldownDays;
+  final int leftCooldownDays;
+  final double roundTripCostPct;
 }

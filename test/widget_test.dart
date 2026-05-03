@@ -5618,6 +5618,102 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
     expect(rightSide.records.first.holdingDays, greaterThanOrEqualTo(0));
   });
 
+  test('MainlineSignalService left-side profit exit uses current nav', () {
+    final service = MainlineSignalService();
+    final history = _leftProfitTakeNav();
+    final snapshot = service.buildSnapshotFromHistory(
+      _mainlineFundSnapshot(history),
+    );
+
+    final leftSide = snapshot.backtests.firstWhere(
+      (summary) => summary.name == '左侧 · 低估埋伏',
+    );
+    final completed = leftSide.records.where((record) => !record.open).toList();
+
+    expect(completed, isNotEmpty);
+    expect(completed.first.returnPct, greaterThan(5));
+    expect(
+      completed.first.endDate,
+      isNot(history.last.date),
+      reason: '低位反弹未回到高分位时，也应按当前净值止盈退出。',
+    );
+  });
+
+  test(
+    'MainlineSignalService right-side backtest enters on trend event only',
+    () {
+      final service = MainlineSignalService();
+      final snapshot = service.buildSnapshotFromHistory(
+        _mainlineFundSnapshot(_persistentTrendNav()),
+      );
+
+      final rightSide = snapshot.backtests.firstWhere(
+        (summary) => summary.name == '右侧 · 乘胜追击',
+      );
+
+      expect(rightSide.records, hasLength(1));
+      expect(rightSide.records.single.open, isTrue);
+    },
+  );
+
+  test('MainlineSignalService backtest returns include fund trading cost', () {
+    final service = MainlineSignalService();
+    final history = _leftProfitTakeNav();
+    final snapshot = service.buildSnapshotFromHistory(
+      _mainlineFundSnapshot(history),
+    );
+
+    final leftSide = snapshot.backtests.firstWhere(
+      (summary) => summary.name == '左侧 · 低估埋伏',
+    );
+    final record = leftSide.records.firstWhere((trade) => !trade.open);
+    final entryNav = history
+        .firstWhere((point) => point.date == record.startDate)
+        .unitNav;
+    final exitNav = history
+        .firstWhere((point) => point.date == record.endDate)
+        .unitNav;
+    final rawReturn = (exitNav / entryNav - 1) * 100;
+
+    expect(record.returnPct, lessThan(rawReturn));
+  });
+
+  test(
+    'MainlineSignalService mainline gene score rewards market resonance',
+    () {
+      final service = MainlineSignalService();
+      final weak = service.buildSnapshotFromHistory(
+        _mainlineFundSnapshot(_startingNav()),
+        market: const MainlineMarketInput(
+          sectorSnapshot: SectorSnapshot(
+            code: 'BK1128',
+            name: 'CPO概念',
+            changePct: -2.4,
+            upCount: 8,
+            downCount: 42,
+            leadingStockName: '中际旭创',
+            leadingStockCode: '300308',
+            leadingStockChangePct: -5.2,
+            quoteTime: '2026-04-30',
+          ),
+        ),
+      );
+      final strong = service.buildSnapshotFromHistory(
+        _mainlineFundSnapshot(_startingNav()),
+        market: _strongMainlineMarketInput(),
+      );
+
+      double geneScore(MainlineFundSignalSnapshot snapshot) {
+        return snapshot.signalCards
+                .firstWhere((card) => card.label == '主线基因')
+                .score ??
+            0;
+      }
+
+      expect(geneScore(strong), greaterThan(geneScore(weak)));
+    },
+  );
+
   test('EtfFlowSnapshot cache summary trims bucket details', () {
     final repository = EastMoneyEtfFlowRepository(
       client: MockClient((_) async {
@@ -7977,6 +8073,91 @@ List<FundNavPoint> _trueOverheatedNav() {
       changePct: index == 0 ? 0 : -1.4,
     );
   });
+}
+
+List<FundNavPoint> _leftProfitTakeNav() {
+  return List<FundNavPoint>.generate(280, (index) {
+    final date = DateTime(2025, 1, 1).add(Duration(days: index));
+    var nav = 1.8;
+    if (index < 220) {
+      nav = 1.8 + index * 0.001;
+    } else if (index < 245) {
+      nav = 2.02 - (index - 220) * 0.005;
+    } else if (index < 252) {
+      nav = 1.88 - (index - 245) * 0.045;
+    } else if (index < 270) {
+      nav = 1.56 + (index - 252) * 0.013;
+    } else {
+      nav = 1.82 + (index - 270) * 0.016;
+    }
+    return FundNavPoint(
+      date: _isoDate(date),
+      unitNav: nav,
+      changePct: index == 0 ? 0 : 0.2,
+    );
+  });
+}
+
+List<FundNavPoint> _persistentTrendNav() {
+  return List<FundNavPoint>.generate(280, (index) {
+    final date = DateTime(2025, 1, 1).add(Duration(days: index));
+    final nav = index < 100
+        ? 1.3 - index * 0.0015
+        : index < 130
+        ? 1.15
+        : 1.15 + (index - 130) * 0.004;
+    return FundNavPoint(
+      date: _isoDate(date),
+      unitNav: nav,
+      changePct: index == 0 ? 0 : 0.3,
+    );
+  });
+}
+
+MainlineMarketInput _strongMainlineMarketInput() {
+  return MainlineMarketInput(
+    sectorSnapshot: const SectorSnapshot(
+      code: 'BK1128',
+      name: 'CPO概念',
+      changePct: 3.4,
+      upCount: 42,
+      downCount: 8,
+      leadingStockName: '中际旭创',
+      leadingStockCode: '300308',
+      leadingStockChangePct: 6.2,
+      quoteTime: '2026-04-30',
+    ),
+    holdingQuotes: const <StockQuote>[
+      StockQuote(code: '300308', name: '中际旭创', changePct: 6.2),
+      StockQuote(code: '002281', name: '天孚通信', changePct: 4.8),
+    ],
+    holdingFocusStocks: const <RepresentativeStock>[
+      RepresentativeStock(
+        code: '300308',
+        name: '中际旭创',
+        marketSymbol: 'sz300308',
+        aggregateWeightPct: 9.43,
+        weightedScore: 90,
+        fundCount: 1,
+        priorityFundCount: 1,
+        reason: '基金高权重持仓',
+        isHoldingFocus: true,
+      ),
+    ],
+    sectorLeaderStocks: const <RepresentativeStock>[
+      RepresentativeStock(
+        code: '300308',
+        name: '中际旭创',
+        marketSymbol: 'sz300308',
+        aggregateWeightPct: 0,
+        weightedScore: 95,
+        fundCount: 0,
+        priorityFundCount: 0,
+        reason: '板块龙头',
+        isSectorLeader: true,
+      ),
+    ],
+  );
 }
 
 String _isoDate(DateTime date) {
