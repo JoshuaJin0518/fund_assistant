@@ -1,10 +1,15 @@
 part of '../services.dart';
 
+enum EtfFlowFetchProfile { full, mobile, mobileEnhanced }
+
 class EastMoneyEtfFlowRepository implements EtfFlowRepository {
-  EastMoneyEtfFlowRepository({http.Client? client})
-    : _client = client ?? http.Client();
+  EastMoneyEtfFlowRepository({
+    http.Client? client,
+    this.fetchProfile = EtfFlowFetchProfile.full,
+  }) : _client = client ?? http.Client();
 
   final http.Client _client;
+  final EtfFlowFetchProfile fetchProfile;
 
   static const Map<String, String> _headers = <String, String>{
     'User-Agent':
@@ -28,20 +33,131 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
   static const String _industryBoardFs = 'm:90+s:4';
   static const String _conceptBoardFs = 'm:90+t:3';
   static const int _topicDisplayLimit = 40;
+  static const int _topicMatrixMinimumCount = 24;
+  static const int _topicRepresentativeEtfLimit = 5;
+  static const int _firstRefreshShareHistoryLimit = 360;
+  static const int _etfSubjectFetchLimit = 96;
+  static const int _eastMoneyPageSize = 100;
+  static const int _eastMoneyPageHardLimit = 200;
+  static const int _exchangePageHardLimit = 200;
+  static const int _szseShareHistoryPageSize = 500;
+  static const int _topicHeatStockLimit = 20;
+  static const int _topicComponentBoardLimit = 24;
+  static const int _topicComponentEtfLimit = 8;
+  static const int _topicHistoryEnrichLimit = 36;
   static const int _shareDisclosureEtfsPerTheme = 1;
   static const int _shareDisclosureThemeLimit = 10;
   static const Duration _shareDisclosureCacheTtl = Duration(hours: 4);
+  static const Duration _etfSubjectCacheTtl = Duration(hours: 12);
+
+  bool get _usesMobileBudget => fetchProfile == EtfFlowFetchProfile.mobile;
+  bool get _usesMobileEnhancedBudget =>
+      fetchProfile == EtfFlowFetchProfile.mobileEnhanced;
+
+  int get _firstRefreshShareHistoryBudget => _usesMobileBudget
+      ? 160
+      : _usesMobileEnhancedBudget
+      ? _firstRefreshShareHistoryLimit
+      : _firstRefreshShareHistoryLimit;
+  int get _etfSubjectFetchBudget => _usesMobileBudget
+      ? 0
+      : _usesMobileEnhancedBudget
+      ? _etfSubjectFetchLimit
+      : _etfSubjectFetchLimit;
+  int get _topicHeatStockBudget => _usesMobileBudget
+      ? 0
+      : _usesMobileEnhancedBudget
+      ? _topicHeatStockLimit
+      : _topicHeatStockLimit;
+  int get _topicComponentBoardBudget => _usesMobileBudget
+      ? 0
+      : _usesMobileEnhancedBudget
+      ? 16
+      : _topicComponentBoardLimit;
+  int get _topicComponentEtfBudget => _usesMobileBudget
+      ? 0
+      : _usesMobileEnhancedBudget
+      ? 5
+      : _topicComponentEtfLimit;
+  int get _topicHistoryEnrichBudget => _usesMobileBudget
+      ? 12
+      : _usesMobileEnhancedBudget
+      ? _topicHistoryEnrichLimit
+      : _topicHistoryEnrichLimit;
+  int get _shareDisclosureThemeBudget => _usesMobileBudget
+      ? 8
+      : _usesMobileEnhancedBudget
+      ? _shareDisclosureThemeLimit
+      : _shareDisclosureThemeLimit;
+  int get _etfLedSeedBudget => _usesMobileBudget
+      ? 72
+      : _usesMobileEnhancedBudget
+      ? 120
+      : 120;
+  int get _etfLedRowSeedBudget => _usesMobileBudget
+      ? 40
+      : _usesMobileEnhancedBudget
+      ? 80
+      : 80;
+  int get _etfLedBroadRowBudget => _usesMobileBudget
+      ? 28
+      : _usesMobileEnhancedBudget
+      ? 40
+      : 40;
+  int get _topicMatrixMinimumBudget => _topicMatrixMinimumCount;
+  int get _shareHistoryLookbackDays => _usesMobileBudget
+      ? 35
+      : _usesMobileEnhancedBudget
+      ? 35
+      : 35;
+
+  Duration get _eastMoneyRequestTimeout => _usesMobileBudget
+      ? const Duration(seconds: 6)
+      : _usesMobileEnhancedBudget
+      ? const Duration(seconds: 10)
+      : const Duration(seconds: 15);
+  Duration get _exchangeRequestTimeout => _usesMobileBudget
+      ? const Duration(seconds: 10)
+      : _usesMobileEnhancedBudget
+      ? const Duration(seconds: 15)
+      : const Duration(seconds: 15);
+  Duration get _fundArchiveRequestTimeout => _usesMobileBudget
+      ? const Duration(seconds: 8)
+      : _usesMobileEnhancedBudget
+      ? const Duration(seconds: 12)
+      : const Duration(seconds: 12);
+  Duration get _subjectRequestTimeout => _usesMobileBudget
+      ? const Duration(seconds: 4)
+      : _usesMobileEnhancedBudget
+      ? const Duration(seconds: 8)
+      : const Duration(seconds: 10);
 
   final Map<String, _CachedShareDisclosure> _shareDisclosureCache =
       <String, _CachedShareDisclosure>{};
   final Map<String, Map<String, _EtfShareHistoryPoint>> _sseEtfShareCache =
       <String, Map<String, _EtfShareHistoryPoint>>{};
+  final Map<String, Map<String, List<_EtfShareHistoryPoint>>>
+  _szseEtfShareHistoryRangeCache =
+      <String, Map<String, List<_EtfShareHistoryPoint>>>{};
+  final Map<String, List<_TopicComponent>> _topicComponentCache =
+      <String, List<_TopicComponent>>{};
+  final Map<String, _EtfHoldingSnapshot?> _etfHoldingCache =
+      <String, _EtfHoldingSnapshot?>{};
+  final Map<String, _CachedEtfSubjects> _etfSubjectCache =
+      <String, _CachedEtfSubjects>{};
 
   @override
   Future<EtfFlowSnapshot> fetchSnapshot({
     Map<String, EtfShareBaseline> shareBaselines =
         const <String, EtfShareBaseline>{},
+    EtfFlowFetchProfile? fetchProfile,
   }) async {
+    if (fetchProfile != null && fetchProfile != this.fetchProfile) {
+      return EastMoneyEtfFlowRepository(
+        client: _client,
+        fetchProfile: fetchProfile,
+      ).fetchSnapshot(shareBaselines: shareBaselines);
+    }
     final now = DateTime.now();
     var baseItems = <EtfFlowItem>[];
     late final SourceStatus etfRealtimeStatus;
@@ -83,16 +199,37 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     final valuationResult = await _fetchIndexValuationsSafely(now, baseItems);
     sourceStatuses = <SourceStatus>[...sourceStatuses, valuationResult.status];
 
-    final shareDisclosureResult = await _fetchShareDisclosuresSafely(
+    final shareHistoryResult = await _fetchFirstRefreshShareHistorySafely(
       baseItems,
       now,
+      shareBaselines: shareBaselines,
+    );
+    sourceStatuses = <SourceStatus>[
+      ...sourceStatuses,
+      shareHistoryResult.status,
+    ];
+    final historyEnrichedBaseItems = _rankAndClassify(
+      baseItems
+          .map(
+            (item) => _withExchangeShareHistory(
+              item,
+              shareHistoryResult.values[item.code],
+            ),
+          )
+          .toList(),
+    );
+
+    final shareDisclosureResult = await _fetchShareDisclosuresSafely(
+      historyEnrichedBaseItems,
+      now,
+      shareHistoryStatus: shareHistoryResult.status,
     );
     sourceStatuses = <SourceStatus>[
       ...sourceStatuses,
       shareDisclosureResult.status,
     ];
     final enrichedItems = _rankAndClassify(
-      baseItems
+      historyEnrichedBaseItems
           .map(
             (item) => _withShareDisclosure(item, shareDisclosureResult.values),
           )
@@ -195,7 +332,11 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
       sourceStatuses: sourceStatuses,
     );
     final effectiveTopicSignals = topicSignals.isEmpty
-        ? _buildFallbackTopicSignalsFromItems(rankedItems)
+        ? _buildFallbackTopicSignalsFromItems(
+            rankedItems,
+            topicMatrixOnly: true,
+            indexValuations: indexValuations,
+          )
         : topicSignals;
     return EtfFlowSnapshot(
       updatedAt: now,
@@ -308,6 +449,32 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
   }
 
   @visibleForTesting
+  Future<Map<String, EtfShareHistoryFlow>> fetchFirstRefreshShareHistoryForTest(
+    List<EtfFlowItem> items,
+  ) async {
+    final result = await _fetchFirstRefreshShareHistorySafely(
+      items,
+      DateTime.now(),
+    );
+    return result.values;
+  }
+
+  @visibleForTesting
+  int get firstRefreshShareHistoryBudgetForTest =>
+      _firstRefreshShareHistoryBudget;
+
+  @visibleForTesting
+  int get shareHistoryLookbackDaysForTest => _shareHistoryLookbackDays;
+
+  @visibleForTesting
+  Duration get exchangeRequestTimeoutForTest => _exchangeRequestTimeout;
+
+  @visibleForTesting
+  Future<EtfShareFlowDisclosure?> fetchShareDisclosureForTest(String code) {
+    return _fetchShareDisclosure(code);
+  }
+
+  @visibleForTesting
   EtfThemeFlowRow topicFlowRowFromShareChangeForTest({
     required double? shareChangePct5d,
     required double? shareChangeValueYuan5d,
@@ -321,24 +488,45 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
   }
 
   Future<List<Map<String, dynamic>>> _fetchEtfRows() async {
-    final payload = await _getFirstPayload(
-      _etfUris(),
-      callbackPrefix: 'etfFlow',
-    );
-    final data = payload['data'] is Map
-        ? Map<String, dynamic>.from(payload['data'] as Map)
-        : <String, dynamic>{};
-    final diff = data['diff'] as List<dynamic>? ?? <dynamic>[];
-    return diff
-        .whereType<Map>()
-        .map((entry) => Map<String, dynamic>.from(entry))
-        .toList();
+    final rows = <Map<String, dynamic>>[];
+    var total = 0;
+    for (var page = 1; page <= _eastMoneyPageHardLimit; page += 1) {
+      final payload = await _getFirstPayload(
+        _etfUris(page: page, pageSize: _eastMoneyPageSize),
+        callbackPrefix: 'etfFlow',
+      );
+      final data = payload['data'] is Map
+          ? Map<String, dynamic>.from(payload['data'] as Map)
+          : <String, dynamic>{};
+      total = _pagedTotal(data, fallback: total);
+      final diff = data['diff'] as List<dynamic>? ?? <dynamic>[];
+      rows.addAll(
+        diff.whereType<Map>().map((entry) => Map<String, dynamic>.from(entry)),
+      );
+      if (_isEastMoneyLastPage(
+        page: page,
+        pageSize: _eastMoneyPageSize,
+        rowCount: diff.length,
+        total: total,
+        fetchedCount: rows.length,
+      )) {
+        break;
+      }
+    }
+    final byCode = <String, Map<String, dynamic>>{};
+    for (final row in rows) {
+      final code = row['f12']?.toString().trim() ?? '';
+      if (code.isNotEmpty) {
+        byCode.putIfAbsent(code, () => row);
+      }
+    }
+    return byCode.values.toList();
   }
 
-  List<Uri> _etfUris() {
+  List<Uri> _etfUris({required int page, required int pageSize}) {
     final query = <String, String>{
-      'pn': '1',
-      'pz': '5000',
+      'pn': page.toString(),
+      'pz': pageSize.toString(),
       'po': '1',
       'np': '1',
       'fid': 'f62',
@@ -354,6 +542,32 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     ];
   }
 
+  int _pagedTotal(Map<String, dynamic> data, {int fallback = 0}) {
+    return intFromJson(
+      data['total'] ??
+          data['count'] ??
+          data['recordCount'] ??
+          data['recordcount'],
+      fallback,
+    );
+  }
+
+  bool _isEastMoneyLastPage({
+    required int page,
+    required int pageSize,
+    required int rowCount,
+    required int total,
+    required int fetchedCount,
+  }) {
+    if (rowCount == 0) {
+      return true;
+    }
+    if (total > 0) {
+      return fetchedCount >= total || page >= (total / pageSize).ceil();
+    }
+    return rowCount < pageSize;
+  }
+
   Future<_TopicSignalResult> _fetchTopicSignalsSafely(
     List<EtfFlowItem> etfItems,
     DateTime now,
@@ -366,43 +580,97 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
         for (final definition in _topicDefinitions)
           if (definition.boardCode.isNotEmpty) definition.boardCode: definition,
       };
-      final baseSignals = rows.map((row) {
-        final definition = _topicDefinitionForBoardRow(row, definitionsByCode);
-        return _buildTopicSignal(
-          definition,
-          row,
-          etfItems,
-          indexValuations,
-          heatPercentile: heatByBoardCode[row.boardCode],
+      if (etfItems.isEmpty) {
+        return await _fetchBoardOnlyTopicSignalsSafely(
+          rows: rows,
+          now: now,
+          indexValuations: indexValuations,
+          heatByBoardCode: heatByBoardCode,
+          definitionsByCode: definitionsByCode,
         );
-      }).toList();
-      final historyCandidates = _selectTopicHistoryCandidates(baseSignals);
-      final historyCandidateCodes = historyCandidates
-          .map((signal) => signal.boardCode)
-          .toSet();
-      final candidateRows = rows
-          .where((row) => historyCandidateCodes.contains(row.boardCode))
-          .toList();
-      final shareFlowByTopicKey = await _fetchTopicShareFlowsSafely(
+      }
+      final subjectTagResult = await _fetchEtfSubjectTagsSafely(
+        etfItems,
+        now,
+        knownTopicRows: rows,
+      );
+      final seeds = _buildEtfLedTopicSeeds(
+        etfItems,
+        subjectTagResult.tagsByEtfCode,
+        limit: _etfLedSeedBudget,
+      );
+      final candidateRows = _selectRowsForEtfLedSeeds(
+        seeds,
+        rows,
+        definitionsByCode,
+      );
+      final componentMatches = await _fetchTopicEtfComponentMatchesSafely(
         candidateRows,
         etfItems,
         definitionsByCode,
       );
-      final shareCandidates = candidateRows.map((row) {
-        final definition = _topicDefinitionForBoardRow(row, definitionsByCode);
-        return _buildTopicSignal(
-          definition,
-          row,
-          etfItems,
+      final shareCandidates = <EtfTopicSignal>[];
+      for (final seed in seeds) {
+        final signal = _buildEtfLedTopicSignal(
+          seed,
+          candidateRows,
+          definitionsByCode,
           indexValuations,
-          heatPercentile: heatByBoardCode[row.boardCode],
-          shareFlow: shareFlowByTopicKey[definition.key],
+          heatByBoardCode: heatByBoardCode,
+          componentMatchesByTopicKey: componentMatches,
         );
-      }).toList();
-      final enrichedCandidates = await Future.wait(
-        shareCandidates.map((signal) => _withTopicHistorySafely(signal)),
+        if (signal != null) {
+          shareCandidates.add(signal);
+        }
+      }
+      final historyCandidates = _selectTopicHistoryCandidates(
+        shareCandidates,
+        limit: _topicHistoryEnrichBudget,
       );
-      final rankedCandidates = _withTopicReturnRanks(enrichedCandidates);
+      final historyCandidateKeys = historyCandidates
+          .map(_topicSignalDedupeKey)
+          .toSet();
+      final enrichedCandidates = <EtfTopicSignal>[
+        ...await Future.wait(
+          historyCandidates.map((signal) => _withTopicHistorySafely(signal)),
+        ),
+        ...shareCandidates.where(
+          (signal) =>
+              !historyCandidateKeys.contains(_topicSignalDedupeKey(signal)),
+        ),
+      ];
+      final fallbackCandidates = _buildFallbackTopicSignalsFromItems(
+        etfItems,
+        topicMatrixOnly: true,
+        indexValuations: indexValuations,
+      );
+      final fallbackHistoryCandidates = _selectTopicHistoryCandidates(
+        fallbackCandidates,
+        limit: math.max(
+          0,
+          _topicHistoryEnrichBudget - historyCandidates.length,
+        ),
+      );
+      final fallbackHistoryKeys = fallbackHistoryCandidates
+          .map(_topicSignalDedupeKey)
+          .toSet();
+      final enrichedFallbacks = <EtfTopicSignal>[
+        ...await Future.wait(
+          fallbackHistoryCandidates.map(
+            (signal) => _withTopicHistorySafely(signal),
+          ),
+        ),
+        ...fallbackCandidates.where(
+          (signal) =>
+              !fallbackHistoryKeys.contains(_topicSignalDedupeKey(signal)),
+        ),
+      ];
+      final rankedCandidates = _withTopicReturnRanks(
+        _mergeTopicSignalCandidates(<EtfTopicSignal>[
+          ...enrichedCandidates,
+          ...enrichedFallbacks,
+        ]),
+      );
       final signals = _selectTopTopicCandidates(rankedCandidates);
       signals.sort((left, right) => right.score.compareTo(left.score));
       return _TopicSignalResult(
@@ -415,18 +683,27 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
               : DataQuality.complete,
           message: signals.isEmpty
               ? '未获取到可展示题材资金，题材矩阵暂不可用。'
-              : '已获取${signals.length}个全市场行业/概念板块信号；矩阵行按近5个交易日ETF份额，列按价格位置和近1年涨幅分位。',
+              : '已按ETF近5日份额净申赎和成交强度筛出${signals.length}个方向，再反向映射行业/概念板块作解释标签。',
           updatedAtIso: now.toIso8601String(),
           details: <String>[
+            'ETF-first候选：${seeds.length}组代表产品',
+            subjectTagResult.statusDetail,
             '行业板块 fs=$_industryBoardFs',
             '概念板块 fs=$_conceptBoardFs',
             heatByBoardCode.isEmpty ? '股吧人气暂未接入' : '股吧前100热门股概念热度已聚合',
-            '先按成交/资金/趋势选候选，再用代表ETF份额和板块历史位置落矩阵',
+            '先按ETF份额净申赎/成交排序，再用基金主题标签、名称别名和成分重合度映射板块',
+            if (componentMatches.isEmpty)
+              'ETF成分映射未命中'
+            else
+              '板块成分与ETF持仓重合度已参与匹配',
           ],
         ),
       );
     } catch (error) {
-      final fallbackSignals = _buildFallbackTopicSignalsFromItems(etfItems);
+      final fallbackSignals = _buildFallbackTopicSignalsFromItems(
+        etfItems,
+        indexValuations: indexValuations,
+      );
       return _TopicSignalResult(
         signals: fallbackSignals,
         status: SourceStatus(
@@ -443,6 +720,45 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
         ),
       );
     }
+  }
+
+  Future<_TopicSignalResult> _fetchBoardOnlyTopicSignalsSafely({
+    required List<_TopicBoardRow> rows,
+    required DateTime now,
+    required Map<String, EtfRunIndexValuation> indexValuations,
+    required Map<String, double> heatByBoardCode,
+    required Map<String, _TopicDefinition> definitionsByCode,
+  }) async {
+    final baseSignals = rows.map((row) {
+      final definition = _topicDefinitionForBoardRow(row, definitionsByCode);
+      return _buildTopicSignal(
+        definition,
+        row,
+        const <EtfFlowItem>[],
+        indexValuations,
+        heatPercentile: heatByBoardCode[row.boardCode],
+      );
+    }).toList();
+    final historyCandidates = _selectTopicHistoryCandidates(baseSignals);
+    final enrichedCandidates = await Future.wait(
+      historyCandidates.map((signal) => _withTopicHistorySafely(signal)),
+    );
+    final rankedCandidates = _withTopicReturnRanks(enrichedCandidates);
+    final signals = _selectTopTopicCandidates(rankedCandidates);
+    signals.sort((left, right) => right.score.compareTo(left.score));
+    return _TopicSignalResult(
+      signals: signals,
+      status: SourceStatus(
+        id: 'eastmoney_topic_board_flow',
+        label: '东方财富题材资金',
+        quality: signals.isEmpty ? DataQuality.degraded : DataQuality.partial,
+        message: signals.isEmpty
+            ? 'ETF实时列表和板块题材均不可用，题材矩阵暂不可用。'
+            : 'ETF实时列表不可用，临时退回东方财富行业/概念板块资金；缺少ETF份额流向。',
+        updatedAtIso: now.toIso8601String(),
+        details: const <String>['ETF-first候选不可用', '板块资金兜底'],
+      ),
+    );
   }
 
   Future<List<_TopicBoardRow>> _fetchTopicBoardRows() async {
@@ -470,16 +786,15 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
   }) async {
     final rows = <_TopicBoardRow>[];
     var total = 0;
-    const pageSize = 100;
-    for (var page = 1; page <= 20; page += 1) {
+    for (var page = 1; page <= _eastMoneyPageHardLimit; page += 1) {
       final payload = await _getFirstPayload(
-        _topicBoardUris(fs, page: page, pageSize: pageSize),
+        _topicBoardUris(fs, page: page, pageSize: _eastMoneyPageSize),
         callbackPrefix: callbackPrefix,
       );
       final data = payload['data'] is Map
           ? Map<String, dynamic>.from(payload['data'] as Map)
           : <String, dynamic>{};
-      total = intFromJson(data['total']);
+      total = _pagedTotal(data, fallback: total);
       final diff = data['diff'] as List<dynamic>? ?? <dynamic>[];
       rows.addAll(
         diff.whereType<Map>().map((entry) {
@@ -489,11 +804,60 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
           );
         }).whereType<_TopicBoardRow>(),
       );
-      if (diff.length < pageSize || (total > 0 && rows.length >= total)) {
+      if (_isEastMoneyLastPage(
+        page: page,
+        pageSize: _eastMoneyPageSize,
+        rowCount: diff.length,
+        total: total,
+        fetchedCount: rows.length,
+      )) {
         break;
       }
     }
     return rows;
+  }
+
+  Future<List<_TopicComponent>> _fetchTopicComponents(String boardCode) async {
+    final cached = _topicComponentCache[boardCode];
+    if (cached != null) {
+      return cached;
+    }
+    final query = <String, String>{
+      'pn': '1',
+      'pz': '80',
+      'po': '1',
+      'np': '1',
+      'fid': 'f62',
+      'fs': 'b:$boardCode',
+      'fields': 'f12,f14,f3,f6,f62,f124',
+      'fltt': '2',
+      'ut': _eastMoneyUt,
+    };
+    final payload = await _getFirstPayload(<Uri>[
+      Uri.https('push2.eastmoney.com', '/api/qt/clist/get', query),
+      Uri.https('76.push2.eastmoney.com', '/api/qt/clist/get', query),
+    ], callbackPrefix: 'topicComponents');
+    final data = payload['data'] is Map
+        ? Map<String, dynamic>.from(payload['data'] as Map)
+        : <String, dynamic>{};
+    final diff = data['diff'] as List<dynamic>? ?? <dynamic>[];
+    final components = diff
+        .whereType<Map>()
+        .map((entry) => Map<String, dynamic>.from(entry))
+        .map(_parseTopicComponent)
+        .whereType<_TopicComponent>()
+        .toList();
+    _topicComponentCache[boardCode] = components;
+    return components;
+  }
+
+  _TopicComponent? _parseTopicComponent(Map<String, dynamic> row) {
+    final code = row['f12']?.toString().trim() ?? '';
+    final name = row['f14']?.toString().trim() ?? '';
+    if (code.isEmpty || name.isEmpty) {
+      return null;
+    }
+    return _TopicComponent(code: code, name: name);
   }
 
   List<Uri> _topicBoardUris(
@@ -526,6 +890,9 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
   }
 
   Future<Map<String, double>> _fetchTopicHeatScoresSafely() async {
+    if (_topicHeatStockBudget <= 0) {
+      return const <String, double>{};
+    }
     try {
       return await _fetchTopicHeatScores();
     } catch (_) {
@@ -536,17 +903,17 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
   Future<Map<String, double>> _fetchTopicHeatScores() async {
     final payload = await _postEastMoneyJson(
       Uri.https('emappdata.eastmoney.com', '/stockrank/getAllCurrentList'),
-      body: const <String, dynamic>{
+      body: <String, dynamic>{
         'appId': 'appId01',
         'globalId': '786e4c21-70dc-435a-93bb-38',
         'marketType': '',
         'pageNo': 1,
-        'pageSize': 100,
+        'pageSize': _topicHeatStockBudget,
       },
     );
     final rankRows = _mapRowsFromPayload(payload['data']);
     final conceptHits = <String, double>{};
-    final stockRows = rankRows.take(60).toList();
+    final stockRows = rankRows.take(_topicHeatStockBudget).toList();
     for (var index = 0; index < stockRows.length; index += 1) {
       final stockCode = stockRows[index]['sc']?.toString().trim() ?? '';
       if (stockCode.isEmpty) {
@@ -669,6 +1036,912 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     );
   }
 
+  Future<_EtfSubjectTagFetchResult> _fetchEtfSubjectTagsSafely(
+    List<EtfFlowItem> etfItems,
+    DateTime now, {
+    List<_TopicBoardRow> knownTopicRows = const <_TopicBoardRow>[],
+  }) async {
+    final candidates = _etfSubjectCandidates(
+      etfItems,
+      knownTopicRows: knownTopicRows,
+    );
+    if (candidates.isEmpty) {
+      return const _EtfSubjectTagFetchResult(
+        tagsByEtfCode: <String, List<_EtfSubjectTag>>{},
+        requestedCount: 0,
+        failedCount: 0,
+      );
+    }
+    final result = <String, List<_EtfSubjectTag>>{};
+    var failed = 0;
+    String? firstError;
+    for (final item in candidates) {
+      try {
+        final tags = await _fetchEtfSubjectTagsCached(item, now);
+        if (tags.isNotEmpty) {
+          result[item.code] = tags;
+        }
+      } catch (error) {
+        failed += 1;
+        firstError ??= _compactEndpointError(error);
+        continue;
+      }
+    }
+    return _EtfSubjectTagFetchResult(
+      tagsByEtfCode: result,
+      requestedCount: candidates.length,
+      failedCount: failed,
+      firstError: firstError,
+    );
+  }
+
+  List<EtfFlowItem> _etfSubjectCandidates(
+    List<EtfFlowItem> etfItems, {
+    List<_TopicBoardRow> knownTopicRows = const <_TopicBoardRow>[],
+  }) {
+    final byCode = <String, EtfFlowItem>{};
+    void add(EtfFlowItem item) {
+      if (byCode.length >= _etfSubjectFetchBudget) {
+        return;
+      }
+      byCode.putIfAbsent(item.code, () => item);
+    }
+
+    if (_etfSubjectFetchBudget <= 0) {
+      return const <EtfFlowItem>[];
+    }
+
+    final seededCodes = _topicSeedEtfCodes.values
+        .expand((codes) => codes)
+        .toSet();
+    for (final item in etfItems) {
+      if (seededCodes.contains(item.code)) {
+        add(item);
+      }
+    }
+
+    final topicNames = knownTopicRows
+        .map((row) => row.name)
+        .where((name) => !_isNoisyTopicName(name))
+        .take(80)
+        .toList();
+    for (final definition in _topicDefinitions) {
+      final hasBoardSignal =
+          definition.boardCode.isNotEmpty &&
+          knownTopicRows.any((row) => row.boardCode == definition.boardCode);
+      final hasTextSignal = topicNames.any(
+        (name) => _topicNameMatchesDefinition(name, definition),
+      );
+      if (!hasBoardSignal && !hasTextSignal) {
+        continue;
+      }
+      final reps = _representativeEtfsForTopic(definition, etfItems);
+      for (final item in reps.take(2)) {
+        add(item);
+      }
+    }
+
+    final ranked = List<EtfFlowItem>.from(etfItems)
+      ..sort(_compareEtfLedRepresentatives);
+    for (final item in ranked) {
+      if (!_isStandaloneEtfLedTopicCandidate(item)) {
+        continue;
+      }
+      final itemTokens = <String>{
+        ..._topicNameTokens(item.name),
+        ..._topicNameTokens(item.themeName),
+      };
+      final hasKnownBoardMatch = topicNames.any((name) {
+        return itemTokens.any((token) => _topicTextOverlaps(name, token));
+      });
+      if (hasKnownBoardMatch || byCode.length < _topicDefinitions.length) {
+        add(item);
+      }
+      if (byCode.length >= _etfSubjectFetchBudget) {
+        break;
+      }
+    }
+    return byCode.values.toList();
+  }
+
+  bool _topicNameMatchesDefinition(String name, _TopicDefinition definition) {
+    if (_normalizeTopicText(name) == _normalizeTopicText(definition.name)) {
+      return true;
+    }
+    return definition.etfAliases.any(
+      (alias) => _topicTextOverlaps(name, alias),
+    );
+  }
+
+  Future<List<_EtfSubjectTag>> _fetchEtfSubjectTagsCached(
+    EtfFlowItem item,
+    DateTime now,
+  ) async {
+    final cached = _etfSubjectCache[item.code];
+    if (cached != null &&
+        now.difference(cached.fetchedAt) < _etfSubjectCacheTtl) {
+      return cached.tags;
+    }
+    final tags = await _fetchEtfSubjectTags(item);
+    _etfSubjectCache[item.code] = _CachedEtfSubjects(
+      tags: tags,
+      fetchedAt: now,
+    );
+    return tags;
+  }
+
+  Future<List<_EtfSubjectTag>> _fetchEtfSubjectTags(EtfFlowItem item) async {
+    final payload = await _getEtfSubjectPayload(item.code);
+    return _parseEtfSubjectTags(payload, item.code);
+  }
+
+  Future<Map<String, dynamic>> _getEtfSubjectPayload(String code) async {
+    final uri = _etfSubjectSearchUri(code);
+    if (kIsWeb) {
+      return eastMoneyFetchJsonValue(uri).then((value) {
+        if (value is Map<String, dynamic>) {
+          return value;
+        }
+        if (value is Map) {
+          return Map<String, dynamic>.from(value);
+        }
+        throw const FormatException('基金主题标签接口返回格式错误');
+      });
+    }
+    final response = await _client
+        .get(uri, headers: _fundSubjectHeaders)
+        .timeout(_subjectRequestTimeout);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception('基金主题标签接口异常：HTTP ${response.statusCode}');
+    }
+    final decoded = jsonDecode(
+      utf8.decode(response.bodyBytes, allowMalformed: true),
+    );
+    if (decoded is! Map) {
+      throw const FormatException('基金主题标签接口返回格式错误');
+    }
+    return Map<String, dynamic>.from(decoded);
+  }
+
+  Uri _etfSubjectSearchUri(String code) {
+    return Uri.https(
+      'fundsuggest.eastmoney.com',
+      '/FundSearch/api/FundSearchAPI.ashx',
+      <String, String>{
+        'm': '1',
+        'key': code,
+        'product': 'EFund',
+        'deviceid': 'fund_assistant',
+        'MobileKey': 'fund_assistant',
+        'plat': 'Iphone',
+        'PhoneType': 'IOS15.1.0',
+        'OSVersion': '15.5',
+        'version': '6.5.5',
+        'ServerVersion': '6.5.5',
+        'Version': '6.5.5',
+        'appVersion': '6.5.5',
+      },
+    );
+  }
+
+  static const Map<String, String> _fundSubjectHeaders = <String, String>{
+    'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+    'Accept': 'application/json,text/plain,*/*',
+    'Referer': 'https://fund.eastmoney.com/',
+  };
+
+  List<_EtfSubjectTag> _parseEtfSubjectTags(
+    Map<String, dynamic> payload,
+    String code,
+  ) {
+    final datas = payload['Datas'];
+    if (datas is! List) {
+      return const <_EtfSubjectTag>[];
+    }
+    Map<String, dynamic>? matched;
+    for (final entry in datas.whereType<Map>()) {
+      final row = Map<String, dynamic>.from(entry);
+      final rowCode =
+          row['CODE']?.toString() ??
+          row['_id']?.toString() ??
+          row['BACKCODE']?.toString() ??
+          '';
+      if (rowCode.trim() == code) {
+        matched = row;
+        break;
+      }
+    }
+    matched ??= datas.whereType<Map>().isEmpty
+        ? null
+        : Map<String, dynamic>.from(datas.whereType<Map>().first);
+    final rawTags = matched?['ZTJJInfo'];
+    if (rawTags is! List) {
+      return const <_EtfSubjectTag>[];
+    }
+    return rawTags
+        .whereType<Map>()
+        .map((entry) {
+          final row = Map<String, dynamic>.from(entry);
+          final code = row['TTYPE']?.toString().trim() ?? '';
+          final name = row['TTYPENAME']?.toString().trim() ?? '';
+          if (name.isEmpty) {
+            return null;
+          }
+          return _EtfSubjectTag(code: code, name: name);
+        })
+        .whereType<_EtfSubjectTag>()
+        .toList();
+  }
+
+  List<_EtfLedTopicSeed> _buildEtfLedTopicSeeds(
+    List<EtfFlowItem> etfItems,
+    Map<String, List<_EtfSubjectTag>> subjectsByEtfCode, {
+    int limit = 120,
+  }) {
+    final grouped = <String, List<EtfFlowItem>>{};
+    final subjectByKey = <String, _EtfSubjectTag>{};
+    for (final item in etfItems) {
+      final subjectTags =
+          subjectsByEtfCode[item.code] ?? const <_EtfSubjectTag>[];
+      for (final tag in subjectTags) {
+        final normalized = _normalizeTopicText(tag.name);
+        if (normalized.length < 2 || _isNoisyTopicName(tag.name)) {
+          continue;
+        }
+        final key = 'subject_$normalized';
+        subjectByKey.putIfAbsent(key, () => tag);
+        grouped.putIfAbsent(key, () => <EtfFlowItem>[]).add(item);
+      }
+      if (item.themeKey == _otherTheme.key) {
+        if (_isStandaloneEtfLedTopicCandidate(item)) {
+          grouped
+              .putIfAbsent('etf_${item.code}', () => <EtfFlowItem>[])
+              .add(item);
+        }
+        continue;
+      }
+      if (!_isTopicMatrixThemeKey(item.themeKey)) {
+        continue;
+      }
+      grouped
+          .putIfAbsent('theme_${item.themeKey}', () => <EtfFlowItem>[])
+          .add(item);
+    }
+    _addThemeAliasLedSeedItems(grouped, etfItems);
+    final rawSeeds = <_EtfLedTopicSeed>[];
+    for (final entry in grouped.entries) {
+      final representatives = List<EtfFlowItem>.from(entry.value)
+        ..sort(_compareEtfLedRepresentatives);
+      if (representatives.isEmpty) {
+        continue;
+      }
+      rawSeeds.add(
+        _buildEtfLedTopicSeed(
+          entry.key,
+          representatives.take(_topicRepresentativeEtfLimit).toList(),
+          subjectTag: subjectByKey[entry.key],
+        ),
+      );
+    }
+    final seeds = _dedupeEtfLedTopicSeeds(rawSeeds);
+    seeds.sort((left, right) => right.score.compareTo(left.score));
+    return seeds.take(limit).toList();
+  }
+
+  List<_EtfLedTopicSeed> _dedupeEtfLedTopicSeeds(List<_EtfLedTopicSeed> seeds) {
+    final byKey = <String, _EtfLedTopicSeed>{};
+    for (final seed in seeds) {
+      final key = _etfLedSeedDedupeKey(seed);
+      if (key.isEmpty) {
+        continue;
+      }
+      final existing = byKey[key];
+      if (existing == null ||
+          _seedSpecificityScore(seed) > _seedSpecificityScore(existing)) {
+        byKey[key] = seed;
+      }
+    }
+    return byKey.values.toList();
+  }
+
+  String _etfLedSeedDedupeKey(_EtfLedTopicSeed seed) {
+    final etfSetKey = _representativeEtfSetKey(seed.representatives);
+    if (etfSetKey.isEmpty) {
+      return seed.key;
+    }
+    final subjectName = seed.subjectTag?.name;
+    if (subjectName != null && subjectName.trim().isNotEmpty) {
+      return 'subject:${_normalizeTopicText(subjectName)}|etfs:$etfSetKey';
+    }
+    return '${seed.key}|etfs:$etfSetKey';
+  }
+
+  double _seedSpecificityScore(_EtfLedTopicSeed seed) {
+    var score = seed.score;
+    if (seed.key.startsWith('definition_')) {
+      score += 120;
+    }
+    if (seed.subjectTag != null) {
+      score += 80;
+    }
+    if (seed.key.startsWith('theme_')) {
+      score += 40;
+    }
+    score += math.min(30, _normalizeTopicText(seed.name).length.toDouble());
+    return score;
+  }
+
+  bool _isStandaloneEtfLedTopicCandidate(EtfFlowItem item) {
+    if (!_isTopicMatrixEtf(item)) {
+      return false;
+    }
+    final turnover = item.turnoverAmount ?? 0;
+    if (turnover >= 1500000000) {
+      return true;
+    }
+    return _etfLedShareValueYuan(item).abs() >= 300000000 || item.score >= 70;
+  }
+
+  void _addThemeAliasLedSeedItems(
+    Map<String, List<EtfFlowItem>> grouped,
+    List<EtfFlowItem> etfItems,
+  ) {
+    for (final item in etfItems) {
+      if (!_isTopicMatrixThemeKey(item.themeKey)) {
+        continue;
+      }
+      for (final definition in _topicDefinitions) {
+        if (!definition.etfThemeKeys.contains(item.themeKey)) {
+          continue;
+        }
+        if (_topicEtfMatchScore(definition, item) <= 0) {
+          continue;
+        }
+        grouped
+            .putIfAbsent('definition_${definition.key}', () => <EtfFlowItem>[])
+            .add(item);
+      }
+    }
+  }
+
+  bool _isTopicMatrixEtf(EtfFlowItem item) {
+    return _isTopicMatrixThemeKey(item.themeKey) ||
+        item.themeKey == _otherTheme.key;
+  }
+
+  bool _isTopicMatrixThemeKey(String themeKey) {
+    const blocked = <String>{
+      'csi300',
+      'csi500',
+      'csi1000',
+      'a500',
+      'sse50',
+      'broad',
+      'cross_border',
+      'bond',
+    };
+    return !blocked.contains(themeKey);
+  }
+
+  _EtfLedTopicSeed _buildEtfLedTopicSeed(
+    String key,
+    List<EtfFlowItem> representatives, {
+    _EtfSubjectTag? subjectTag,
+  }) {
+    final first = representatives.first;
+    final definition = _topicDefinitionForEtfSeedKey(key);
+    final turnover = representatives.fold<double>(
+      0,
+      (sum, item) => sum + (item.turnoverAmount ?? 0),
+    );
+    final netFlow = representatives.fold<double>(
+      0,
+      (sum, item) => sum + (item.intradayMainNetFlow ?? 0),
+    );
+    final weightedChange = _weightedTopicChange(representatives);
+    final shareFlow = _topicShareFlowFromRepresentatives(representatives);
+    final shareValueYi =
+        (shareFlow?.shareChangeValueYuan5d ?? 0).abs() / 100000000;
+    final sharePct = (shareFlow?.shareChangePct5d ?? 0).abs();
+    final turnoverYi = turnover / 100000000;
+    final flowRatioPct = turnover <= 0 ? 0.0 : (netFlow / turnover) * 100;
+    final representativeScore =
+        representatives.fold<double>(0, (sum, item) => sum + item.score) /
+        math.max(representatives.length, 1);
+    final score =
+        shareValueYi * 22 +
+        sharePct * 28 +
+        math.log(math.max(turnoverYi, 1)) * 14 +
+        flowRatioPct.abs() * 5 +
+        (weightedChange ?? 0).abs() * 4 +
+        representativeScore * 0.45;
+    return _EtfLedTopicSeed(
+      key: key,
+      name:
+          subjectTag?.name ??
+          definition?.name ??
+          (first.themeKey == _otherTheme.key ? first.name : first.themeName),
+      boardCode: subjectTag == null
+          ? (definition?.boardCode.trim().isNotEmpty == true
+                ? definition!.boardCode
+                : first.indexCode.trim().isNotEmpty
+                ? first.indexCode
+                : 'ETF_${first.code}')
+          : 'SUBJECT_${_normalizeTopicText(subjectTag.name)}',
+      themeKey: first.themeKey,
+      themeName: first.themeName,
+      subjectTag: subjectTag,
+      aliases: _etfLedTopicAliases(representatives, subjectTag: subjectTag),
+      representatives: representatives,
+      mainNetFlowYuan: netFlow,
+      turnoverAmountYuan: turnover,
+      changePct: weightedChange,
+      shareFlow: shareFlow,
+      score: score,
+    );
+  }
+
+  _TopicDefinition? _topicDefinitionForEtfSeedKey(String key) {
+    if (!key.startsWith('definition_')) {
+      return null;
+    }
+    final definitionKey = key.substring('definition_'.length);
+    for (final definition in _topicDefinitions) {
+      if (definition.key == definitionKey) {
+        return definition;
+      }
+    }
+    return null;
+  }
+
+  int _compareEtfLedRepresentatives(EtfFlowItem left, EtfFlowItem right) {
+    final shareCompare = _etfLedItemFlowStrength(
+      right,
+    ).compareTo(_etfLedItemFlowStrength(left));
+    if (shareCompare != 0) {
+      return shareCompare;
+    }
+    final turnoverCompare = (right.turnoverAmount ?? 0).compareTo(
+      left.turnoverAmount ?? 0,
+    );
+    if (turnoverCompare != 0) {
+      return turnoverCompare;
+    }
+    return right.score.compareTo(left.score);
+  }
+
+  double _etfLedItemFlowStrength(EtfFlowItem item) {
+    final shareValueYi = _etfLedShareValueYuan(item).abs() / 100000000;
+    final sharePct =
+        item.estimatedShareChange == null || (item.estimatedShares ?? 0) <= 0
+        ? 0.0
+        : (item.estimatedShareChange! / item.estimatedShares! * 100).abs();
+    final disclosure = item.shareFlowDisclosure;
+    final disclosurePct =
+        disclosure?.netPurchaseSharesYi == null ||
+            (disclosure?.endingSharesYi ?? 0) <= 0
+        ? 0.0
+        : (disclosure!.netPurchaseSharesYi! / disclosure.endingSharesYi! * 100)
+              .abs();
+    return shareValueYi * 10 +
+        math.max(sharePct, disclosurePct) * 16 +
+        (item.turnoverPercentile * 8) +
+        item.score * 0.08;
+  }
+
+  double _etfLedShareValueYuan(EtfFlowItem item) {
+    if (item.estimatedShareChange != null && (item.price ?? 0) > 0) {
+      return item.estimatedShareChange! * item.price!;
+    }
+    final disclosure = item.shareFlowDisclosure;
+    if (disclosure?.netPurchaseSharesYi != null && (item.price ?? 0) > 0) {
+      return disclosure!.netPurchaseSharesYi! * 100000000 * item.price!;
+    }
+    return 0;
+  }
+
+  Set<String> _etfLedTopicAliases(
+    List<EtfFlowItem> representatives, {
+    _EtfSubjectTag? subjectTag,
+  }) {
+    final aliases = <String>{};
+    if (subjectTag != null) {
+      aliases.add(subjectTag.name);
+      aliases.addAll(_topicNameTokens(subjectTag.name));
+    }
+    for (final item in representatives) {
+      aliases.add(item.name);
+      aliases.add(item.themeName);
+      aliases.add(item.indexName);
+      aliases.addAll(_topicNameTokens(item.name.replaceAll('ETF', '')));
+      aliases.addAll(_topicNameTokens(item.themeName));
+      aliases.addAll(_topicNameTokens(item.indexName));
+      final definition = _themeDefinitionForKey(item.themeKey);
+      if (definition != null) {
+        aliases.add(definition.name);
+        aliases.add(definition.indexName);
+        aliases.addAll(definition.aliases);
+      }
+    }
+    return aliases
+        .map((alias) => alias.trim())
+        .where((alias) => alias.length >= 2)
+        .toSet();
+  }
+
+  EtfThemeDefinition? _themeDefinitionForKey(String themeKey) {
+    for (final definition in _themeDefinitions) {
+      if (definition.key == themeKey) {
+        return definition;
+      }
+    }
+    return null;
+  }
+
+  List<_TopicBoardRow> _selectRowsForEtfLedSeeds(
+    List<_EtfLedTopicSeed> seeds,
+    List<_TopicBoardRow> rows,
+    Map<String, _TopicDefinition> definitionsByCode,
+  ) {
+    final selected = <String, _TopicBoardRow>{};
+    void add(_TopicBoardRow row) {
+      if (!_isNoisyTopicName(row.name)) {
+        selected[row.boardCode] = row;
+      }
+    }
+
+    for (final seed in seeds.take(_etfLedRowSeedBudget)) {
+      final ranked = List<_TopicBoardRow>.from(rows)
+        ..sort((left, right) {
+          final leftDefinition = _topicDefinitionForBoardRow(
+            left,
+            definitionsByCode,
+          );
+          final rightDefinition = _topicDefinitionForBoardRow(
+            right,
+            definitionsByCode,
+          );
+          return _etfLedTopicRowScore(
+            seed,
+            right,
+            rightDefinition,
+          ).compareTo(_etfLedTopicRowScore(seed, left, leftDefinition));
+        });
+      var added = 0;
+      for (final row in ranked) {
+        final definition = _topicDefinitionForBoardRow(row, definitionsByCode);
+        final score = _etfLedTopicRowScore(seed, row, definition);
+        if (score < 45) {
+          break;
+        }
+        add(row);
+        added += 1;
+        if (added >= 6) {
+          break;
+        }
+      }
+    }
+    final broadRows = List<_TopicBoardRow>.from(rows)
+      ..sort((left, right) {
+        final turnoverCompare = right.turnoverAmountYuan.compareTo(
+          left.turnoverAmountYuan,
+        );
+        if (turnoverCompare != 0) {
+          return turnoverCompare;
+        }
+        return right.mainNetFlowYuan.abs().compareTo(
+          left.mainNetFlowYuan.abs(),
+        );
+      });
+    for (final row in broadRows.take(_etfLedBroadRowBudget)) {
+      add(row);
+    }
+    return selected.values.toList();
+  }
+
+  EtfTopicSignal? _buildEtfLedTopicSignal(
+    _EtfLedTopicSeed seed,
+    List<_TopicBoardRow> candidateRows,
+    Map<String, _TopicDefinition> definitionsByCode,
+    Map<String, EtfRunIndexValuation> indexValuations, {
+    required Map<String, double> heatByBoardCode,
+    required Map<String, Map<String, _TopicEtfComponentMatch>>
+    componentMatchesByTopicKey,
+  }) {
+    final row = _bestEtfLedTopicRow(
+      seed,
+      candidateRows,
+      definitionsByCode,
+      componentMatchesByTopicKey,
+    );
+    final definition = row == null
+        ? _topicDefinitionForEtfLedSeed(seed)
+        : _topicDefinitionForBoardRow(row, definitionsByCode);
+    final componentMatches =
+        componentMatchesByTopicKey[definition.key] ??
+        const <String, _TopicEtfComponentMatch>{};
+    final representatives = row == null
+        ? seed.representatives
+        : _representativesForEtfLedMapping(seed, definition, componentMatches);
+    if (representatives.isEmpty) {
+      return null;
+    }
+    final shareFlow =
+        _topicShareFlowFromRepresentatives(representatives) ?? seed.shareFlow;
+    final coverageStatus =
+        shareFlow?.coverageStatus ?? EtfTopicCoverageStatus.missingShareHistory;
+    final rowBucket = _topicFlowRowFromShareChange(
+      shareChangePct5d: shareFlow?.shareChangePct5d,
+      shareChangeValueYuan5d: shareFlow?.shareChangeValueYuan5d,
+      coverageStatus: coverageStatus,
+    );
+    final turnover = representatives.fold<double>(
+      0,
+      (sum, item) => sum + (item.turnoverAmount ?? 0),
+    );
+    final netFlow = representatives.fold<double>(
+      0,
+      (sum, item) => sum + (item.intradayMainNetFlow ?? 0),
+    );
+    final weightedChange = _weightedTopicChange(representatives);
+    final valuation = _valuationForTopicDefinition(
+      definition,
+      indexValuations,
+      representatives,
+    );
+    final valuationPercentile =
+        valuation?.pePercentile ?? valuation?.pbPercentile;
+    final boardPosition = row == null
+        ? null
+        : _topicPricePositionFromBoardRow(row);
+    final positionPercentile = valuationPercentile ?? boardPosition;
+    final oneYearReturn =
+        row?.oneYearReturnPct ?? valuation?.return52WeekPct ?? weightedChange;
+    final heatPercentile =
+        (row == null ? null : heatByBoardCode[row.boardCode]) ??
+        valuation?.heatPercentile ??
+        _heatPercentileFromReturn(oneYearReturn);
+    final score =
+        _topicScore(
+          mainNetFlowYuan: netFlow,
+          turnoverAmountYuan: turnover,
+          changePct: weightedChange,
+          recent60ReturnPct: row?.recent60ReturnPct,
+          oneYearReturnPct: oneYearReturn,
+          positionPercentile: positionPercentile,
+          heatPercentile: heatPercentile,
+          shareFlowScore: shareFlow?.score,
+          coverageStatus: coverageStatus,
+        ) +
+        seed.score * 0.65;
+    return EtfTopicSignal(
+      key: row == null ? seed.key : definition.key,
+      name: row == null ? seed.name : definition.name,
+      boardCode: row == null ? seed.boardCode : definition.boardCode,
+      sourceLabel: row == null ? 'ETF聚合' : 'ETF映射·${row.sourceLabel}',
+      mainNetFlowYuan: netFlow,
+      turnoverAmountYuan: turnover,
+      changePct: weightedChange,
+      recent60ReturnPct: row?.recent60ReturnPct,
+      oneYearReturnPct: oneYearReturn,
+      return1yPct: oneYearReturn,
+      yearToDateReturnPct: row?.yearToDateReturnPct,
+      valuationPercentile: valuationPercentile,
+      positionPercentile: positionPercentile,
+      valuationPositionPct: positionPercentile,
+      heatPercentile: heatPercentile,
+      shareFlowScore: shareFlow?.score,
+      shareChangePct5d: shareFlow?.shareChangePct5d,
+      shareChangeValueYuan5d: shareFlow?.shareChangeValueYuan5d,
+      coverageStatus: coverageStatus,
+      flowSourceLabel: coverageStatus == EtfTopicCoverageStatus.complete
+          ? '先按代表ETF近5日份额净申赎排序，再反向映射可能板块；板块资金仅作参考'
+          : '代表ETF缺近6个交易日份额历史；当前只按ETF成交和盘中资金估算，再反向映射板块',
+      themeKey: seed.themeKey,
+      rowBucket: rowBucket,
+      styleColumn: _topicStyleColumnFor(
+        valuationPositionPct: positionPercentile,
+        oneYearReturnPct: oneYearReturn,
+        return1yRankPct: null,
+      ),
+      score: score,
+      representativeEtfs: representatives,
+    );
+  }
+
+  _TopicBoardRow? _bestEtfLedTopicRow(
+    _EtfLedTopicSeed seed,
+    List<_TopicBoardRow> rows,
+    Map<String, _TopicDefinition> definitionsByCode,
+    Map<String, Map<String, _TopicEtfComponentMatch>>
+    componentMatchesByTopicKey,
+  ) {
+    _TopicBoardRow? bestRow;
+    var bestScore = 0;
+    for (final row in rows) {
+      final definition = _topicDefinitionForBoardRow(row, definitionsByCode);
+      final score = _etfLedTopicRowScore(
+        seed,
+        row,
+        definition,
+        componentMatches:
+            componentMatchesByTopicKey[definition.key] ??
+            const <String, _TopicEtfComponentMatch>{},
+      );
+      if (score > bestScore) {
+        bestScore = score;
+        bestRow = row;
+      }
+    }
+    final minScore = seed.subjectTag == null ? 70 : 260;
+    return bestScore >= minScore ? bestRow : null;
+  }
+
+  int _etfLedTopicRowScore(
+    _EtfLedTopicSeed seed,
+    _TopicBoardRow row,
+    _TopicDefinition definition, {
+    Map<String, _TopicEtfComponentMatch> componentMatches =
+        const <String, _TopicEtfComponentMatch>{},
+  }) {
+    if (_isNoisyTopicName(row.name)) {
+      return -100000;
+    }
+    var score = 0;
+    var subjectAligned = seed.subjectTag == null;
+    if (seed.subjectTag != null) {
+      final isExactSubjectMatch =
+          _normalizeTopicText(row.name) ==
+          _normalizeTopicText(seed.subjectTag!.name);
+      final isOverSpecificSubjectMatch = _isOverSpecificTopicMatch(
+        row.name,
+        seed.subjectTag!.name,
+      );
+      if (isExactSubjectMatch) {
+        score += 420;
+        subjectAligned = true;
+      } else if (_topicTextOverlaps(row.name, seed.subjectTag!.name)) {
+        score += isOverSpecificSubjectMatch ? 40 : 220;
+        subjectAligned = !isOverSpecificSubjectMatch;
+      }
+      final aliasAligned =
+          !isOverSpecificSubjectMatch &&
+          definition.etfAliases.any(
+            (alias) => _topicTextOverlaps(alias, seed.subjectTag!.name),
+          );
+      if (aliasAligned) {
+        score += 180;
+        subjectAligned = true;
+      }
+    }
+    if (seed.subjectTag != null && !subjectAligned) {
+      return score;
+    }
+    if (definition.etfThemeKeys.contains(seed.themeKey)) {
+      score += 150;
+    }
+    final rowName = row.name.toUpperCase();
+    for (final alias in seed.aliases) {
+      final normalized = alias.toUpperCase().trim();
+      if (normalized.length < 2) {
+        continue;
+      }
+      if (rowName.contains(normalized)) {
+        score += math.min(100, normalized.length * 10);
+      }
+    }
+    for (final alias in definition.etfAliases) {
+      final normalized = alias.toUpperCase().trim();
+      if (normalized.length < 2) {
+        continue;
+      }
+      final matched = seed.aliases.any((seedAlias) {
+        final normalizedSeed = seedAlias.toUpperCase();
+        return normalizedSeed.contains(normalized) ||
+            normalized.contains(normalizedSeed);
+      });
+      if (matched) {
+        score += math.min(90, normalized.length * 9);
+      }
+    }
+    for (final item in seed.representatives) {
+      final itemScore = _topicEtfMatchScore(
+        definition,
+        item,
+        componentMatch: componentMatches[item.code],
+      );
+      score += math.min(280, itemScore);
+      final componentMatch = componentMatches[item.code];
+      if (componentMatch != null) {
+        score += componentMatch.strongMatch ? 260 : 170;
+      }
+    }
+    final boardFlowYi = row.mainNetFlowYuan.abs() / 100000000;
+    score += math.min(40, math.log(math.max(boardFlowYi, 1)) * 8).round();
+    return score;
+  }
+
+  bool _isOverSpecificTopicMatch(String rowName, String subjectName) {
+    final row = _normalizeTopicText(rowName);
+    final subject = _normalizeTopicText(subjectName);
+    if (row.length < 2 || subject.length < 2 || row == subject) {
+      return false;
+    }
+    return row.contains(subject) && row.length >= subject.length + 2;
+  }
+
+  List<EtfFlowItem> _representativesForEtfLedMapping(
+    _EtfLedTopicSeed seed,
+    _TopicDefinition definition,
+    Map<String, _TopicEtfComponentMatch> componentMatches,
+  ) {
+    final matches = seed.representatives.where((item) {
+      return _topicEtfMatchScore(
+            definition,
+            item,
+            componentMatch: componentMatches[item.code],
+          ) >
+          0;
+    }).toList();
+    if (matches.isEmpty) {
+      return seed.representatives;
+    }
+    matches.sort((left, right) {
+      final scoreCompare =
+          _topicEtfMatchScore(
+            definition,
+            right,
+            componentMatch: componentMatches[right.code],
+          ).compareTo(
+            _topicEtfMatchScore(
+              definition,
+              left,
+              componentMatch: componentMatches[left.code],
+            ),
+          );
+      if (scoreCompare != 0) {
+        return scoreCompare;
+      }
+      return _compareEtfLedRepresentatives(left, right);
+    });
+    return matches.take(_topicRepresentativeEtfLimit).toList();
+  }
+
+  _TopicDefinition _topicDefinitionForEtfLedSeed(_EtfLedTopicSeed seed) {
+    final definition = _topicDefinitionForEtfSeedKey(seed.key);
+    if (definition != null) {
+      return _TopicDefinition(
+        key: definition.key,
+        name: definition.name,
+        boardCode: definition.boardCode,
+        etfThemeKeys: definition.etfThemeKeys,
+        etfAliases: <String>[...definition.etfAliases, ...seed.aliases],
+        valuationKeys: <String>[
+          ...definition.valuationKeys,
+          seed.boardCode,
+          seed.name,
+          seed.themeName,
+        ],
+      );
+    }
+    return _TopicDefinition(
+      key: seed.key,
+      name: seed.subjectTag?.name ?? seed.name,
+      boardCode: seed.boardCode,
+      etfThemeKeys: seed.themeKey == _otherTheme.key
+          ? const <String>[]
+          : <String>[seed.themeKey],
+      etfAliases: seed.aliases.toList(),
+      valuationKeys: <String>[
+        seed.boardCode,
+        seed.name,
+        seed.themeName,
+        if (seed.subjectTag != null) seed.subjectTag!.name,
+      ],
+    );
+  }
+
   EtfTopicSignal _buildTopicSignal(
     _TopicDefinition definition,
     _TopicBoardRow row,
@@ -676,8 +1949,14 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     Map<String, EtfRunIndexValuation> indexValuations, {
     double? heatPercentile,
     _TopicShareFlow? shareFlow,
+    Map<String, _TopicEtfComponentMatch> componentMatches =
+        const <String, _TopicEtfComponentMatch>{},
   }) {
-    final representatives = _representativeEtfsForTopic(definition, etfItems);
+    final representatives = _representativeEtfsForTopic(
+      definition,
+      etfItems,
+      componentMatches: componentMatches,
+    );
     final valuation = _valuationForTopicDefinition(
       definition,
       indexValuations,
@@ -722,10 +2001,13 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
       shareChangeValueYuan5d: shareFlow?.shareChangeValueYuan5d,
       coverageStatus: coverageStatus,
       flowSourceLabel: switch (coverageStatus) {
-        EtfTopicCoverageStatus.complete => '近5个交易日代表ETF份额',
-        EtfTopicCoverageStatus.missingRepresentativeEtf => '缺代表ETF',
-        EtfTopicCoverageStatus.missingShareHistory => '缺近6个交易日份额历史',
+        EtfTopicCoverageStatus.complete => '近5日代表ETF份额净申赎；板块行情仅作标签和盘中解释',
+        EtfTopicCoverageStatus.missingRepresentativeEtf =>
+          '缺代表ETF；板块行情只保留为异常兜底',
+        EtfTopicCoverageStatus.missingShareHistory =>
+          '缺近6个交易日代表ETF份额历史；板块行情只保留为异常兜底',
       },
+      themeKey: representatives.isEmpty ? '' : representatives.first.themeKey,
       rowBucket: rowBucket,
       styleColumn: _topicStyleColumnFor(
         valuationPositionPct: fallbackPositionPercentile,
@@ -788,10 +2070,10 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     }
 
     addIfContains('CPO', <String>['CPO', '光模块', '光通信', '通信', '5G']);
-    addIfContains('光模块', <String>['光模块', 'CPO', '光通信', '通信', '5G']);
-    addIfContains('光通信', <String>['光通信', 'CPO', '通信', '5G']);
-    addIfContains('算力', <String>['算力', '人工智能', 'AI', '云计算', '数据']);
-    addIfContains('数据中心', <String>['数据中心', '云计算', '人工智能', 'AI']);
+    addIfContains('光模块', <String>['光模块', 'CPO', '光通信', '通信', '5G', '算力']);
+    addIfContains('光通信', <String>['光通信', 'CPO', '光模块', '通信', '5G', '算力']);
+    addIfContains('算力', <String>['算力', '人工智能', 'AI', '云计算', '数据', '通信', '光模块']);
+    addIfContains('数据中心', <String>['数据中心', '云计算', '人工智能', 'AI', '算力', '通信']);
     addIfContains('数据安全', <String>['数据安全', '云计算', '人工智能', 'AI']);
     addIfContains('AI', <String>['AI', '人工智能', '云计算', '软件']);
     addIfContains('低空', <String>['低空', '航空', '航天', '军工']);
@@ -812,7 +2094,7 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     addIfContains('医疗', <String>['医疗', '医药', '创新药']);
     addIfContains('医药', <String>['医药', '医疗', '创新药']);
     addIfContains('消费电子', <String>['消费电子', '电子']);
-    addIfContains('通信', <String>['通信', '5G', 'CPO', '光模块']);
+    addIfContains('通信', <String>['通信', '5G', 'CPO', '光模块', '光通信']);
     addIfContains('证券', <String>['证券', '券商']);
     addIfContains('银行', <String>['银行']);
     addIfContains('稀土', <String>['稀土', '有色']);
@@ -827,6 +2109,24 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
         .map((token) => token.trim())
         .where((token) => token.isNotEmpty)
         .toList();
+  }
+
+  String _normalizeTopicText(String value) {
+    return value
+        .toUpperCase()
+        .replaceAll(RegExp(r'ETF|Ⅱ|II|概念|板块|指数|中证|国证|上证|深证'), '')
+        .replaceAll(RegExp(r'[^0-9A-Z\u4e00-\u9fa5]+'), '')
+        .trim();
+  }
+
+  bool _topicTextOverlaps(String left, String right) {
+    final normalizedLeft = _normalizeTopicText(left);
+    final normalizedRight = _normalizeTopicText(right);
+    if (normalizedLeft.length < 2 || normalizedRight.length < 2) {
+      return false;
+    }
+    return normalizedLeft.contains(normalizedRight) ||
+        normalizedRight.contains(normalizedLeft);
   }
 
   double? _topicPricePositionFromBoardRow(_TopicBoardRow row) {
@@ -869,9 +2169,15 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
   EtfTopicSignal? _buildTopicSignalFromRepresentatives(
     _TopicDefinition definition,
     List<EtfFlowItem> etfItems,
-    Map<String, EtfRunIndexValuation> indexValuations,
-  ) {
-    final representatives = _representativeEtfsForTopic(definition, etfItems);
+    Map<String, EtfRunIndexValuation> indexValuations, {
+    Map<String, _TopicEtfComponentMatch> componentMatches =
+        const <String, _TopicEtfComponentMatch>{},
+  }) {
+    final representatives = _representativeEtfsForTopic(
+      definition,
+      etfItems,
+      componentMatches: componentMatches,
+    );
     if (representatives.isEmpty) {
       return null;
     }
@@ -913,8 +2219,9 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
       positionPercentile: positionPercentile,
       heatPercentile: heatPercentile,
       shareFlowScore: shareFlowScore,
-      flowSourceLabel: '缺近6个交易日份额历史',
+      flowSourceLabel: '缺近6个交易日代表ETF份额历史；ETF代表产品盘中主力资金仅作参考',
       coverageStatus: coverageStatus,
+      themeKey: representatives.isEmpty ? '' : representatives.first.themeKey,
       rowBucket: rowBucket,
       styleColumn: _topicStyleColumnFor(
         valuationPositionPct: positionPercentile,
@@ -938,19 +2245,34 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
 
   List<EtfFlowItem> _representativeEtfsForTopic(
     _TopicDefinition definition,
-    List<EtfFlowItem> etfItems,
-  ) {
+    List<EtfFlowItem> etfItems, {
+    Map<String, _TopicEtfComponentMatch> componentMatches =
+        const <String, _TopicEtfComponentMatch>{},
+  }) {
     if (definition.etfThemeKeys.isEmpty && definition.etfAliases.isEmpty) {
       return const <EtfFlowItem>[];
     }
     final matches = etfItems.where((item) {
-      return _topicEtfMatchScore(definition, item) > 0;
+      return _topicEtfMatchScore(
+            definition,
+            item,
+            componentMatch: componentMatches[item.code],
+          ) >
+          0;
     }).toList();
     matches.sort((left, right) {
-      final scoreCompare = _topicEtfMatchScore(
-        definition,
-        right,
-      ).compareTo(_topicEtfMatchScore(definition, left));
+      final scoreCompare =
+          _topicEtfMatchScore(
+            definition,
+            right,
+            componentMatch: componentMatches[right.code],
+          ).compareTo(
+            _topicEtfMatchScore(
+              definition,
+              left,
+              componentMatch: componentMatches[left.code],
+            ),
+          );
       if (scoreCompare != 0) {
         return scoreCompare;
       }
@@ -962,11 +2284,23 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
       }
       return right.score.compareTo(left.score);
     });
-    return matches.take(3).toList();
+    return matches.take(_topicRepresentativeEtfLimit).toList();
   }
 
-  int _topicEtfMatchScore(_TopicDefinition definition, EtfFlowItem item) {
+  int _topicEtfMatchScore(
+    _TopicDefinition definition,
+    EtfFlowItem item, {
+    _TopicEtfComponentMatch? componentMatch,
+  }) {
     var score = 0;
+    if (_topicSeedEtfCodes[definition.key]?.contains(item.code) == true) {
+      score += 260;
+    }
+    if (componentMatch != null) {
+      score += componentMatch.strongMatch ? 220 : 150;
+      score += math.min(120, (componentMatch.overlapWeightPct * 4).round());
+      score += math.min(80, componentMatch.overlapCount * 16);
+    }
     if (definition.etfThemeKeys.contains(item.themeKey)) {
       score += 100;
     }
@@ -984,6 +2318,138 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
       }
     }
     return score;
+  }
+
+  Future<Map<String, Map<String, _TopicEtfComponentMatch>>>
+  _fetchTopicEtfComponentMatchesSafely(
+    List<_TopicBoardRow> rows,
+    List<EtfFlowItem> etfItems,
+    Map<String, _TopicDefinition> definitionsByCode,
+  ) async {
+    if (_topicComponentBoardBudget <= 0 || _topicComponentEtfBudget <= 0) {
+      return const <String, Map<String, _TopicEtfComponentMatch>>{};
+    }
+    final result = <String, Map<String, _TopicEtfComponentMatch>>{};
+    final boardRows = rows
+        .where((row) => !_isNoisyTopicName(row.name))
+        .take(_topicComponentBoardBudget)
+        .toList();
+    for (final row in boardRows) {
+      final definition = _topicDefinitionForBoardRow(row, definitionsByCode);
+      try {
+        final components = await _fetchTopicComponents(row.boardCode);
+        if (components.isEmpty) {
+          continue;
+        }
+        final candidateEtfs = _componentMatchCandidateEtfs(
+          definition,
+          etfItems,
+        );
+        final matches = <String, _TopicEtfComponentMatch>{};
+        for (final item in candidateEtfs) {
+          try {
+            final holding = await _fetchEtfHoldingSnapshot(item.code);
+            if (holding == null || holding.holdings.isEmpty) {
+              continue;
+            }
+            final match = _topicEtfComponentMatch(components, holding);
+            if (match != null) {
+              matches[item.code] = match;
+            }
+          } catch (_) {
+            continue;
+          }
+        }
+        if (matches.isNotEmpty) {
+          result[definition.key] = matches;
+        }
+      } catch (_) {
+        continue;
+      }
+    }
+    return result;
+  }
+
+  List<EtfFlowItem> _componentMatchCandidateEtfs(
+    _TopicDefinition definition,
+    List<EtfFlowItem> etfItems,
+  ) {
+    final byCode = <String, EtfFlowItem>{};
+    void add(EtfFlowItem item) {
+      byCode.putIfAbsent(item.code, () => item);
+    }
+
+    final seedCodes = _topicSeedEtfCodes[definition.key] ?? const <String>{};
+    for (final item in etfItems) {
+      if (seedCodes.contains(item.code)) {
+        add(item);
+      }
+    }
+    final aliasMatches =
+        List<EtfFlowItem>.from(
+          etfItems.where((item) => _topicEtfMatchScore(definition, item) > 0),
+        )..sort((left, right) {
+          final scoreCompare = _topicEtfMatchScore(
+            definition,
+            right,
+          ).compareTo(_topicEtfMatchScore(definition, left));
+          if (scoreCompare != 0) {
+            return scoreCompare;
+          }
+          return (right.turnoverAmount ?? 0).compareTo(
+            left.turnoverAmount ?? 0,
+          );
+        });
+    for (final item in aliasMatches.take(_topicComponentEtfBudget)) {
+      add(item);
+    }
+    final themeMatches =
+        List<EtfFlowItem>.from(
+          etfItems.where(
+            (item) => definition.etfThemeKeys.contains(item.themeKey),
+          ),
+        )..sort((left, right) {
+          final turnoverCompare = (right.turnoverAmount ?? 0).compareTo(
+            left.turnoverAmount ?? 0,
+          );
+          if (turnoverCompare != 0) {
+            return turnoverCompare;
+          }
+          return right.score.compareTo(left.score);
+        });
+    for (final item in themeMatches.take(_topicComponentEtfBudget)) {
+      add(item);
+    }
+    return byCode.values.take(_topicComponentEtfBudget).toList();
+  }
+
+  _TopicEtfComponentMatch? _topicEtfComponentMatch(
+    List<_TopicComponent> components,
+    _EtfHoldingSnapshot holding,
+  ) {
+    final componentCodes = components.map((item) => item.code).toSet();
+    var overlapCount = 0;
+    var overlapWeightPct = 0.0;
+    final overlapNames = <String>[];
+    for (final entry in holding.holdings) {
+      if (!componentCodes.contains(entry.stockCode)) {
+        continue;
+      }
+      overlapCount += 1;
+      overlapWeightPct += entry.weightPct ?? 0;
+      if (overlapNames.length < 4) {
+        overlapNames.add(entry.stockName);
+      }
+    }
+    if (overlapCount < 2 && overlapWeightPct < 10) {
+      return null;
+    }
+    return _TopicEtfComponentMatch(
+      overlapCount: overlapCount,
+      overlapWeightPct: overlapWeightPct,
+      strongMatch: overlapWeightPct >= 20,
+      overlapNames: overlapNames,
+    );
   }
 
   EtfRunIndexValuation? _valuationForTopicDefinition(
@@ -1006,15 +2472,25 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     return null;
   }
 
+  // ignore: unused_element
   Future<Map<String, _TopicShareFlow>> _fetchTopicShareFlowsSafely(
     List<_TopicBoardRow> rows,
     List<EtfFlowItem> etfItems,
-    Map<String, _TopicDefinition> definitionsByCode,
-  ) async {
+    Map<String, _TopicDefinition> definitionsByCode, {
+    Map<String, Map<String, _TopicEtfComponentMatch>>
+        componentMatchesByTopicKey =
+        const <String, Map<String, _TopicEtfComponentMatch>>{},
+  }) async {
     final result = <String, _TopicShareFlow>{};
     for (final row in rows) {
       final definition = _topicDefinitionForBoardRow(row, definitionsByCode);
-      final representatives = _representativeEtfsForTopic(definition, etfItems);
+      final representatives = _representativeEtfsForTopic(
+        definition,
+        etfItems,
+        componentMatches:
+            componentMatchesByTopicKey[definition.key] ??
+            const <String, _TopicEtfComponentMatch>{},
+      );
       if (representatives.isEmpty) {
         result[definition.key] = const _TopicShareFlow(
           coverageStatus: EtfTopicCoverageStatus.missingRepresentativeEtf,
@@ -1041,6 +2517,130 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
       result[definition.key] = _weightedTopicShareFlow(flows);
     }
     return result;
+  }
+
+  Future<_ShareHistoryResult> _fetchFirstRefreshShareHistorySafely(
+    List<EtfFlowItem> items,
+    DateTime now, {
+    Map<String, EtfShareBaseline> shareBaselines =
+        const <String, EtfShareBaseline>{},
+  }) async {
+    final candidates = _firstRefreshShareHistoryCandidates(items);
+    if (candidates.isEmpty) {
+      return _ShareHistoryResult(
+        values: const <String, EtfShareHistoryFlow>{},
+        status: SourceStatus(
+          id: 'exchange_etf_share_history',
+          label: '交易所ETF份额历史',
+          quality: DataQuality.partial,
+          message: '未找到可拉取近5日份额历史的ETF。',
+          updatedAtIso: now.toIso8601String(),
+        ),
+      );
+    }
+    final values = <String, EtfShareHistoryFlow>{};
+    final failures = <String>[];
+    for (final item in candidates) {
+      try {
+        final flow = await _fetchEtfShareHistoryFlow(item);
+        if (flow != null) {
+          values[item.code] = flow;
+        }
+      } catch (error) {
+        if (failures.length < 4) {
+          failures.add('${item.code}: ${describeError(error)}');
+        }
+      }
+    }
+    final firstRefreshCount = candidates
+        .where((item) => shareBaselines[item.code] == null)
+        .length;
+    final quality = values.isEmpty
+        ? DataQuality.degraded
+        : values.length < candidates.length
+        ? DataQuality.partial
+        : DataQuality.complete;
+    return _ShareHistoryResult(
+      values: values,
+      status: SourceStatus(
+        id: 'exchange_etf_share_history',
+        label: '交易所ETF份额历史',
+        quality: quality,
+        message: values.isEmpty
+            ? '交易所近5日份额历史暂不可用，继续使用披露数据和本地基线兜底。'
+            : '已覆盖${values.length}/${candidates.length}只ETF近5日份额历史，其中$firstRefreshCount只不依赖本地基线。',
+        updatedAtIso: now.toIso8601String(),
+        details: failures.isEmpty
+            ? const <String>['上交所/深交所 ETF 份额历史', '近6个有效交易日']
+            : failures,
+      ),
+    );
+  }
+
+  List<EtfFlowItem> _firstRefreshShareHistoryCandidates(
+    List<EtfFlowItem> items,
+  ) {
+    final byCode = <String, EtfFlowItem>{};
+    void add(EtfFlowItem item) {
+      if (byCode.length >= _firstRefreshShareHistoryBudget) {
+        return;
+      }
+      byCode.putIfAbsent(item.code, () => item);
+    }
+
+    final seededCodes = _topicSeedEtfCodes.values
+        .expand((codes) => codes)
+        .toSet();
+    for (final item in items) {
+      if (seededCodes.contains(item.code)) {
+        add(item);
+      }
+    }
+    final representatives = <EtfFlowItem>[];
+    for (final definition in _topicDefinitions) {
+      representatives.addAll(_representativeEtfsForTopic(definition, items));
+    }
+    representatives.sort((left, right) {
+      final turnoverCompare = (right.turnoverAmount ?? 0).compareTo(
+        left.turnoverAmount ?? 0,
+      );
+      if (turnoverCompare != 0) {
+        return turnoverCompare;
+      }
+      return right.score.compareTo(left.score);
+    });
+    for (final item in representatives) {
+      add(item);
+    }
+    final ranked = List<EtfFlowItem>.from(items)
+      ..sort((left, right) {
+        final turnoverCompare = (right.turnoverAmount ?? 0).compareTo(
+          left.turnoverAmount ?? 0,
+        );
+        if (turnoverCompare != 0) {
+          return turnoverCompare;
+        }
+        return right.score.compareTo(left.score);
+      });
+    for (final item in ranked) {
+      add(item);
+    }
+    return byCode.values.toList();
+  }
+
+  EtfFlowItem _withExchangeShareHistory(
+    EtfFlowItem item,
+    EtfShareHistoryFlow? flow,
+  ) {
+    if (flow == null) {
+      return item;
+    }
+    return item.copyWith(
+      estimatedShareChange: flow.shareChangeShares ?? item.estimatedShareChange,
+      shareFlowConfidence: item.estimatedShareChange == null
+          ? 0.75
+          : math.max(item.shareFlowConfidence, 0.75),
+    );
   }
 
   _TopicShareFlow _weightedTopicShareFlow(List<_EtfShareHistoryFlow> flows) {
@@ -1091,7 +2691,11 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     final points = <_EtfShareHistoryPoint>[];
     final seenDates = <String>{};
     final now = DateTime.now();
-    for (var offset = 0; offset < 35 && points.length < 6; offset += 1) {
+    for (
+      var offset = 0;
+      offset < _shareHistoryLookbackDays && points.length < 6;
+      offset += 1
+    ) {
       final cursor = now.subtract(Duration(days: offset));
       final date = _compactDate(cursor);
       try {
@@ -1128,32 +2732,50 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     if (cached != null) {
       return cached;
     }
-    final payload = await _getJsonPayload(
-      Uri.https('query.sse.com.cn', '/commonQuery.do', <String, String>{
-        'isPagination': 'true',
-        'pageHelp.pageSize': '1200',
-        'pageHelp.pageNo': '1',
-        'pageHelp.beginPage': '1',
-        'pageHelp.cacheSize': '1',
-        'pageHelp.endPage': '1',
-        'sqlId': 'COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_SEARCH_L',
-        'STAT_DATE': _hyphenDate(statDate),
-      }),
-    );
-    final rows = _rowsFromPagedPayload(payload);
     final result = <String, _EtfShareHistoryPoint>{};
-    for (final row in rows) {
-      final code = row['SEC_CODE']?.toString().trim();
-      final sharesWan = tryParseNum(row['TOT_VOL']);
-      if (code == null || code.isEmpty || sharesWan == null || sharesWan <= 0) {
-        continue;
-      }
-      result[code] = _EtfShareHistoryPoint(
-        dateKey: statDate,
-        close: 1,
-        turnoverAmountYuan: 0,
-        shares: sharesWan * 10000,
+    var pageCount = 0;
+    const pageSize = 1200;
+    for (var page = 1; page <= _exchangePageHardLimit; page += 1) {
+      final payload = await _getJsonPayload(
+        Uri.https('query.sse.com.cn', '/commonQuery.do', <String, String>{
+          'isPagination': 'true',
+          'pageHelp.pageSize': '$pageSize',
+          'pageHelp.pageNo': '$page',
+          'pageHelp.beginPage': '$page',
+          'pageHelp.cacheSize': '1',
+          'pageHelp.endPage': '$page',
+          'sqlId': 'COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_SEARCH_L',
+          'STAT_DATE': _hyphenDate(statDate),
+        }),
       );
+      final rows = _rowsFromPagedPayload(payload);
+      pageCount = _pageHelpCount(payload, fallback: pageCount);
+      if (rows.isEmpty) {
+        break;
+      }
+      for (final row in rows) {
+        final code = row['SEC_CODE']?.toString().trim();
+        final sharesWan = tryParseNum(row['TOT_VOL']);
+        if (code == null ||
+            code.isEmpty ||
+            sharesWan == null ||
+            sharesWan <= 0) {
+          continue;
+        }
+        result[code] = _EtfShareHistoryPoint(
+          dateKey: statDate,
+          close: 1,
+          turnoverAmountYuan: 0,
+          shares: sharesWan * 10000,
+        );
+      }
+      if (pageCount > 0) {
+        if (page >= pageCount) {
+          break;
+        }
+      } else if (rows.length < pageSize) {
+        break;
+      }
     }
     _sseEtfShareCache[statDate] = result;
     return result;
@@ -1163,42 +2785,84 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     EtfFlowItem item,
   ) async {
     final end = DateTime.now();
-    final start = end.subtract(const Duration(days: 35));
-    final payload = await _getJsonPayload(
-      Uri.https('www.szse.cn', '/api/report/ShowReport/data', <String, String>{
+    final start = end.subtract(Duration(days: _shareHistoryLookbackDays));
+    final rowsByCode = await _fetchSzseEtfShareHistoryByCode(start, end);
+    final cachedPoints = rowsByCode[item.code];
+    if (cachedPoints != null && cachedPoints.length >= 6) {
+      return _etfShareHistoryFlowFromPoints(
+        cachedPoints.skip(cachedPoints.length - 6).toList(),
+        item,
+      );
+    }
+    return null;
+  }
+
+  Future<Map<String, List<_EtfShareHistoryPoint>>>
+  _fetchSzseEtfShareHistoryByCode(DateTime start, DateTime end) async {
+    final startKey = _compactDate(start);
+    final endKey = _compactDate(end);
+    final cacheKey = '$startKey-$endKey';
+    final cached = _szseEtfShareHistoryRangeCache[cacheKey];
+    if (cached != null) {
+      return cached;
+    }
+
+    final result = <String, Map<String, _EtfShareHistoryPoint>>{};
+    var total = 0;
+    for (var page = 1; page <= _exchangePageHardLimit; page += 1) {
+      final query = <String, String>{
         'SHOWTYPE': 'JSON',
         'CATALOGID': 'scsj_fund_jjgm',
         'jjlb': 'ETF',
-        'txtDm': item.code,
-        'txtStart': _hyphenDate(_compactDate(start)),
-        'txtEnd': _hyphenDate(_compactDate(end)),
-      }),
-    );
-    final rows = _rowsFromSzsePayload(payload);
-    final points = rows
-        .where((row) => row['fund_code']?.toString().trim() == item.code)
-        .map((row) => _parseSzseEtfSharePoint(row, item))
-        .whereType<_EtfShareHistoryPoint>()
-        .toList();
-    final unique = <String, _EtfShareHistoryPoint>{};
-    for (final point in points) {
-      unique[point.dateKey] = point;
+        'txtStart': _hyphenDate(startKey),
+        'txtEnd': _hyphenDate(endKey),
+        'PAGENO': '$page',
+        'PAGESIZE': '$_szseShareHistoryPageSize',
+        'random': DateTime.now().millisecondsSinceEpoch.toString(),
+      };
+      final payload = await _getJsonPayload(
+        Uri.https('www.szse.cn', '/api/report/ShowReport/data', query),
+      );
+      final rows = _rowsFromSzsePayload(payload);
+      total = _szsePayloadTotal(payload, fallback: total);
+      if (rows.isEmpty) {
+        break;
+      }
+      for (final row in rows) {
+        final code = row['fund_code']?.toString().trim();
+        if (code == null || code.isEmpty) {
+          continue;
+        }
+        final point = _parseSzseEtfSharePoint(row);
+        if (point == null) {
+          continue;
+        }
+        result.putIfAbsent(
+          code,
+          () => <String, _EtfShareHistoryPoint>{},
+        )[point.dateKey] = point;
+      }
+      if (_isSzseLastPage(
+        page: page,
+        pageSize: _szseShareHistoryPageSize,
+        rowCount: rows.length,
+        total: total,
+      )) {
+        break;
+      }
     }
-    final sorted = unique.values.toList()
-      ..sort((left, right) => left.dateKey.compareTo(right.dateKey));
-    if (sorted.length < 6) {
-      return null;
+
+    final normalized = <String, List<_EtfShareHistoryPoint>>{};
+    for (final entry in result.entries) {
+      final points = entry.value.values.toList()
+        ..sort((left, right) => left.dateKey.compareTo(right.dateKey));
+      normalized[entry.key] = points;
     }
-    return _etfShareHistoryFlowFromPoints(
-      sorted.skip(sorted.length - 6).toList(),
-      item,
-    );
+    _szseEtfShareHistoryRangeCache[cacheKey] = normalized;
+    return normalized;
   }
 
-  _EtfShareHistoryPoint? _parseSzseEtfSharePoint(
-    Map<String, dynamic> row,
-    EtfFlowItem item,
-  ) {
+  _EtfShareHistoryPoint? _parseSzseEtfSharePoint(Map<String, dynamic> row) {
     final sharesWan = tryParseNum(row['current_size']);
     final rawDate = row['size_date']?.toString();
     if (sharesWan == null || sharesWan <= 0 || rawDate == null) {
@@ -1210,8 +2874,8 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     }
     return _EtfShareHistoryPoint(
       dateKey: dateKey,
-      close: item.price ?? 1,
-      turnoverAmountYuan: item.turnoverAmount ?? 0,
+      close: 1,
+      turnoverAmountYuan: 0,
       shares: sharesWan * 10000,
     );
   }
@@ -1225,14 +2889,16 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     }
     final latest = points.last;
     final base = points[points.length - 6];
-    if (base.shares <= 0 || latest.close <= 0) {
+    final effectiveClose = (latest.close > 0 ? latest.close : item.price) ?? 0;
+    if (base.shares <= 0 || effectiveClose <= 0) {
       return null;
     }
     final shareChange = latest.shares - base.shares;
     return EtfShareHistoryFlow(
       shareChangePct5d: shareChange / base.shares * 100,
-      shareChangeValueYuan5d: shareChange * latest.close,
+      shareChangeValueYuan5d: shareChange * effectiveClose,
       turnoverAmountYuan: item.turnoverAmount ?? latest.turnoverAmountYuan,
+      shareChangeShares: shareChange,
     );
   }
 
@@ -1242,7 +2908,7 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     }
     final response = await _client
         .get(uri, headers: _exchangeHeadersFor(uri))
-        .timeout(const Duration(seconds: 15));
+        .timeout(_exchangeRequestTimeout);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception('ETF份额接口异常：HTTP ${response.statusCode}');
     }
@@ -1290,6 +2956,25 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     return const <Map<String, dynamic>>[];
   }
 
+  int _pageHelpCount(dynamic payload, {int fallback = 0}) {
+    if (payload is! Map) {
+      return fallback;
+    }
+    final pageHelp = payload['pageHelp'];
+    if (pageHelp is Map) {
+      final direct = intFromJson(pageHelp['pageCount'], 0);
+      if (direct > 0) {
+        return direct;
+      }
+      final total = intFromJson(pageHelp['total'], 0);
+      final pageSize = intFromJson(pageHelp['pageSize'], 0);
+      if (total > 0 && pageSize > 0) {
+        return (total / pageSize).ceil();
+      }
+    }
+    return fallback;
+  }
+
   List<Map<String, dynamic>> _rowsFromSzsePayload(dynamic payload) {
     if (payload is! List || payload.isEmpty || payload.first is! Map) {
       return const <Map<String, dynamic>>[];
@@ -1303,6 +2988,35 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
         .whereType<Map>()
         .map((row) => Map<String, dynamic>.from(row))
         .toList();
+  }
+
+  int _szsePayloadTotal(dynamic payload, {int fallback = 0}) {
+    if (payload is! List || payload.isEmpty || payload.first is! Map) {
+      return fallback;
+    }
+    final first = payload.first as Map;
+    return intFromJson(
+      first['metadata_total'] ??
+          first['total'] ??
+          first['recordCount'] ??
+          first['recordsTotal'],
+      fallback,
+    );
+  }
+
+  bool _isSzseLastPage({
+    required int page,
+    required int pageSize,
+    required int rowCount,
+    required int total,
+  }) {
+    if (rowCount == 0) {
+      return true;
+    }
+    if (total > 0) {
+      return page >= (total / pageSize).ceil() || page * pageSize >= total;
+    }
+    return rowCount < pageSize;
   }
 
   String _compactDate(DateTime date) {
@@ -1392,17 +3106,7 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     List<EtfTopicSignal> signals, {
     int limit = _topicDisplayLimit,
   }) {
-    final byCode = <String, EtfTopicSignal>{};
-    for (final signal in signals) {
-      if (!_isDisplayableTopicSignal(signal)) {
-        continue;
-      }
-      final existing = byCode[signal.boardCode];
-      if (existing == null || signal.score > existing.score) {
-        byCode[signal.boardCode] = signal;
-      }
-    }
-    final candidates = byCode.values.toList();
+    final candidates = _mergeTopicSignalCandidates(signals);
     final inflow =
         candidates
             .where((signal) => signal.rowBucket == EtfThemeFlowRow.inflow)
@@ -1447,6 +3151,77 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
           ..sort(_compareTopicOpportunity);
     addTopics(remaining, limit - selected.length);
     return selected.values.toList();
+  }
+
+  List<EtfTopicSignal> _mergeTopicSignalCandidates(
+    List<EtfTopicSignal> signals,
+  ) {
+    final byKey = <String, EtfTopicSignal>{};
+    for (final signal in signals) {
+      if (!_isDisplayableTopicSignal(signal)) {
+        continue;
+      }
+      final key = _topicSignalDedupeKey(signal);
+      final existing = byKey[key];
+      if (existing == null ||
+          _topicCandidateCompletenessScore(signal) >
+              _topicCandidateCompletenessScore(existing)) {
+        byKey[key] = signal;
+      }
+    }
+    return byKey.values.toList();
+  }
+
+  String _topicSignalDedupeKey(EtfTopicSignal signal) {
+    final normalizedName = _normalizeTopicText(signal.displayName);
+    final etfSetKey = _representativeEtfSetKey(signal.representativeEtfs);
+    if (etfSetKey.isNotEmpty) {
+      if (signal.boardCode.isNotEmpty) {
+        return 'etfs:$etfSetKey|board:${signal.boardCode}';
+      }
+      if (normalizedName.isNotEmpty) {
+        return 'etfs:$etfSetKey|name:$normalizedName';
+      }
+      return 'etfs:$etfSetKey|key:${signal.key}';
+    }
+    if (signal.boardCode.isNotEmpty) {
+      return 'board:${signal.boardCode}';
+    }
+    if (normalizedName.isNotEmpty) {
+      return 'name:$normalizedName';
+    }
+    return signal.key;
+  }
+
+  String _representativeEtfSetKey(List<EtfFlowItem> items) {
+    final codes =
+        items
+            .map((item) => item.code.trim())
+            .where((code) => code.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
+    return codes.join('|');
+  }
+
+  double _topicCandidateCompletenessScore(EtfTopicSignal signal) {
+    var score = signal.score;
+    if (signal.sourceLabel.contains('ETF映射')) {
+      score += 18;
+    }
+    if (signal.sourceLabel.contains('ETF聚合')) {
+      score += 12;
+    }
+    if (signal.coverageStatus == EtfTopicCoverageStatus.complete) {
+      score += 24;
+    }
+    if (signal.valuationPositionPct != null) {
+      score += 8;
+    }
+    if (signal.return1yPct != null || signal.oneYearReturnPct != null) {
+      score += 8;
+    }
+    return score;
   }
 
   List<EtfTopicSignal> _withTopicReturnRanks(List<EtfTopicSignal> signals) {
@@ -1516,6 +3291,9 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     if (name.isEmpty || signal.boardCode.isEmpty) {
       return false;
     }
+    if (!_isTopicMatrixThemeKey(signal.themeKey)) {
+      return false;
+    }
     if (signal.turnoverAmountYuan < 1000000000) {
       return false;
     }
@@ -1580,34 +3358,32 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
   }
 
   double _topicOpportunityScore(EtfTopicSignal signal) {
-    final flowYi = signal.mainNetFlowYuan / 100000000;
+    final flowYi = (signal.shareChangeValueYuan5d ?? 0) / 100000000;
     final turnoverYi = signal.turnoverAmountYuan / 100000000;
     final change = signal.changePct ?? 0;
     final heat = signal.heatPercentile ?? 0;
     final recent = signal.recent60ReturnPct ?? 0;
     final year = signal.oneYearReturnPct ?? 0;
-    final coveragePenalty =
-        signal.coverageStatus == EtfTopicCoverageStatus.complete ? 0 : 180;
-    return math.max(flowYi, 0) * 18 +
+    final coveragePenalty = _topicCoveragePenalty(signal.coverageStatus);
+    return math.max(flowYi, 0) * 20 +
         math.log(math.max(turnoverYi, 1)) * 10 +
         math.max(change, 0) * 5 +
         math.max(recent, 0) * 3.5 +
         math.max(year, 0) * 1.0 +
         heat * 28 +
-        math.max(signal.shareFlowScore ?? 0, 0) * 12 -
+        math.max(signal.shareFlowScore ?? 0, 0) * 18 -
         coveragePenalty;
   }
 
   double _topicRiskScore(EtfTopicSignal signal) {
-    final flowYi = signal.mainNetFlowYuan / 100000000;
+    final flowYi = (signal.shareChangeValueYuan5d ?? 0) / 100000000;
     final turnoverYi = signal.turnoverAmountYuan / 100000000;
     final change = signal.changePct ?? 0;
     final heat = signal.heatPercentile ?? 0;
     final recent = signal.recent60ReturnPct ?? 0;
     final year = signal.oneYearReturnPct ?? 0;
-    final coveragePenalty =
-        signal.coverageStatus == EtfTopicCoverageStatus.complete ? 0 : 180;
-    return math.max(-flowYi, 0) * 2.2 +
+    final coveragePenalty = _topicCoveragePenalty(signal.coverageStatus);
+    return math.max(-flowYi, 0) * 14 +
         math.log(math.max(turnoverYi, 1)) * 8 +
         math.max(change, 0) * 7 +
         math.max(recent, 0) * 5.5 +
@@ -1616,13 +3392,24 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
         coveragePenalty;
   }
 
+  double _topicCoveragePenalty(EtfTopicCoverageStatus status) {
+    switch (status) {
+      case EtfTopicCoverageStatus.complete:
+        return 0;
+      case EtfTopicCoverageStatus.missingShareHistory:
+        return 18;
+      case EtfTopicCoverageStatus.missingRepresentativeEtf:
+        return 32;
+    }
+  }
+
   double _topicPreHistoryScore(EtfTopicSignal signal) {
     final flowYi = signal.mainNetFlowYuan / 100000000;
     final turnoverYi = signal.turnoverAmountYuan / 100000000;
     final change = signal.changePct ?? 0;
     final heat = signal.heatPercentile ?? 0;
     final recent = signal.recent60ReturnPct ?? 0;
-    return math.max(flowYi, 0) * 10 +
+    return math.max(flowYi, 0) * 5 +
         math.max(-flowYi, 0) * 2 +
         math.log(math.max(turnoverYi, 1)) * 12 +
         math.max(change, 0) * 8 +
@@ -1787,7 +3574,7 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     }
     final response = await _client
         .get(callbackUri, headers: isH5FlowUri ? _h5Headers : _headers)
-        .timeout(const Duration(seconds: 15));
+        .timeout(_eastMoneyRequestTimeout);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception('ETF资金接口异常：HTTP ${response.statusCode}');
     }
@@ -1965,8 +3752,9 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
   // ignore: unused_element
   Future<_ShareDisclosureResult> _fetchShareDisclosuresSafely(
     List<EtfFlowItem> items,
-    DateTime now,
-  ) async {
+    DateTime now, {
+    SourceStatus? shareHistoryStatus,
+  }) async {
     final candidates = _shareDisclosureCandidates(items);
     if (candidates.isEmpty) {
       return _ShareDisclosureResult(
@@ -2006,7 +3794,7 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
         label: '东方财富规模变动',
         quality: quality,
         message: values.isEmpty
-            ? '核心代表ETF规模变动暂不可用，份额口径只保留本地估算和低置信度。'
+            ? '核心代表ETF规模披露暂不可用，交易所近5日份额历史会继续作为矩阵主口径。'
             : '已覆盖${values.length}/${candidates.length}个核心代表ETF披露申赎。',
         updatedAtIso: now.toIso8601String(),
         details: failures.isEmpty
@@ -2055,7 +3843,7 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     if (kIsWeb) {
       final globals = await eastMoneyLoadGlobals(uri, const <String>[
         'gmbd_apidata',
-      ], timeout: const Duration(seconds: 12));
+      ], timeout: _fundArchiveRequestTimeout);
       final content = _shareDisclosureContentFromGlobal(
         globals['gmbd_apidata'],
       );
@@ -2073,12 +3861,122 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
             'Referer': 'https://fundf10.eastmoney.com/',
           },
         )
-        .timeout(const Duration(seconds: 12));
+        .timeout(_fundArchiveRequestTimeout);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception('规模变动接口异常：HTTP ${response.statusCode}');
     }
     final body = utf8.decode(response.bodyBytes, allowMalformed: true);
     return parseShareFlowDisclosure(body);
+  }
+
+  Future<_EtfHoldingSnapshot?> _fetchEtfHoldingSnapshot(String code) async {
+    if (_etfHoldingCache.containsKey(code)) {
+      return _etfHoldingCache[code];
+    }
+    try {
+      final uri =
+          Uri.https('fundf10.eastmoney.com', '/FundArchivesDatas.aspx', {
+            'type': 'jjcc',
+            'code': code,
+            'topline': '10',
+            'year': '',
+            'month': '',
+            '_': DateTime.now().millisecondsSinceEpoch.toString(),
+          });
+      final content = kIsWeb
+          ? _shareDisclosureContentFromGlobal(
+              (await eastMoneyLoadGlobals(uri, const <String>[
+                'apidata',
+              ], timeout: const Duration(seconds: 12)))['apidata'],
+            )
+          : _extractEastMoneyContentHtml(
+              utf8.decode(
+                (await _client
+                        .get(
+                          uri,
+                          headers: const <String, String>{
+                            'User-Agent':
+                                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                            'Referer': 'https://fundf10.eastmoney.com/',
+                          },
+                        )
+                        .timeout(_fundArchiveRequestTimeout))
+                    .bodyBytes,
+                allowMalformed: true,
+              ),
+            );
+      if (content.trim().isEmpty) {
+        _etfHoldingCache[code] = null;
+        return null;
+      }
+      final snapshot = _parseEtfHoldingSnapshot(content);
+      _etfHoldingCache[code] = snapshot;
+      return snapshot;
+    } catch (_) {
+      _etfHoldingCache[code] = null;
+      return null;
+    }
+  }
+
+  _EtfHoldingSnapshot? _parseEtfHoldingSnapshot(String html) {
+    final rows = RegExp(
+      r'<tr[^>]*>(.*?)</tr>',
+      dotAll: true,
+    ).allMatches(html).map((match) => match.group(1) ?? '').toList();
+    final holdings = <_EtfHolding>[];
+    for (final row in rows) {
+      final cells = RegExp(r'<td[^>]*>(.*?)</td>', dotAll: true)
+          .allMatches(row)
+          .map((match) => _stripEtfHoldingHtml(match.group(1) ?? ''))
+          .map((value) => value.trim())
+          .where((value) => value.isNotEmpty)
+          .toList();
+      if (cells.length < 4 || int.tryParse(cells.first) == null) {
+        continue;
+      }
+      final codeIndex = cells.indexWhere(
+        (value) => RegExp(r'^\d{6}$').hasMatch(value),
+        1,
+      );
+      if (codeIndex < 0 || codeIndex + 1 >= cells.length) {
+        continue;
+      }
+      final weightIndex = cells.indexWhere(
+        (value) =>
+            value.contains('%') &&
+            tryParseNum(value.replaceAll('%', '')) != null,
+        codeIndex + 2,
+      );
+      if (weightIndex < 0) {
+        continue;
+      }
+      final holdingWeightIndex = cells.indexWhere(
+        (value) =>
+            value.contains('%') &&
+            tryParseNum(value.replaceAll('%', '')) != null,
+        weightIndex + 1,
+      );
+      final effectiveWeightIndex = holdingWeightIndex < 0
+          ? weightIndex
+          : holdingWeightIndex;
+      holdings.add(
+        _EtfHolding(
+          stockCode: cells[codeIndex],
+          stockName: cells[codeIndex + 1],
+          weightPct: tryParseNum(
+            cells[effectiveWeightIndex].replaceAll('%', ''),
+          ),
+        ),
+      );
+    }
+    if (holdings.isEmpty) {
+      return null;
+    }
+    return _EtfHoldingSnapshot(holdings: holdings);
+  }
+
+  String _stripEtfHoldingHtml(String value) {
+    return html_parser.parseFragment(value).text?.trim() ?? '';
   }
 
   String _shareDisclosureContentFromGlobal(Object? raw) {
@@ -2122,7 +4020,7 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
       return rightTurnover.compareTo(leftTurnover);
     });
     final candidates = <EtfFlowItem>[];
-    for (final entry in themeEntries.take(_shareDisclosureThemeLimit)) {
+    for (final entry in themeEntries.take(_shareDisclosureThemeBudget)) {
       final themeItems = List<EtfFlowItem>.from(entry.value)
         ..sort((left, right) {
           final turnoverCompare = (right.turnoverAmount ?? 0).compareTo(
@@ -2429,11 +4327,17 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
   }
 
   List<EtfTopicSignal> _buildFallbackTopicSignalsFromItems(
-    List<EtfFlowItem> items,
-  ) {
+    List<EtfFlowItem> items, {
+    bool topicMatrixOnly = false,
+    Map<String, EtfRunIndexValuation> indexValuations =
+        const <String, EtfRunIndexValuation>{},
+  }) {
     final grouped = <String, List<EtfFlowItem>>{};
     for (final item in items) {
       if (item.themeKey == _otherTheme.key) {
+        continue;
+      }
+      if (topicMatrixOnly && !_isTopicMatrixThemeKey(item.themeKey)) {
         continue;
       }
       grouped.putIfAbsent(item.themeKey, () => <EtfFlowItem>[]).add(item);
@@ -2454,11 +4358,26 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
         (sum, item) => sum + (item.intradayMainNetFlow ?? 0),
       );
       final weightedChange = _weightedTopicChange(themeItems);
-      final coverageStatus = EtfTopicCoverageStatus.missingShareHistory;
-      const shareFlowScore = null;
+      final shareFlow = _topicShareFlowFromRepresentatives(themeItems);
+      final coverageStatus =
+          shareFlow?.coverageStatus ??
+          EtfTopicCoverageStatus.missingShareHistory;
+      final shareFlowScore = shareFlow?.score;
+      final valuation =
+          indexValuations[first.indexCode] ??
+          indexValuations[first.indexName] ??
+          indexValuations[first.themeName];
+      final valuationPosition =
+          valuation?.pePercentile ??
+          valuation?.pbPercentile ??
+          _etfThemeProxyPosition(themeItems);
+      final proxyReturn = _etfThemeProxyReturn(themeItems);
+      final oneYearReturn = valuation?.return52WeekPct ?? proxyReturn;
+      final heat =
+          valuation?.heatPercentile ?? _heatPercentileFromReturn(proxyReturn);
       final rowBucket = _topicFlowRowFromShareChange(
-        shareChangePct5d: null,
-        shareChangeValueYuan5d: null,
+        shareChangePct5d: shareFlow?.shareChangePct5d,
+        shareChangeValueYuan5d: shareFlow?.shareChangeValueYuan5d,
         coverageStatus: coverageStatus,
       );
       final representatives = List<EtfFlowItem>.from(themeItems)
@@ -2476,40 +4395,105 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
           key: first.themeKey,
           name: first.themeName,
           boardCode: first.indexCode,
-          sourceLabel: 'ETF代表产品估算',
+          sourceLabel: topicMatrixOnly ? 'ETF聚合' : 'ETF代表产品估算',
           mainNetFlowYuan: netFlow,
           turnoverAmountYuan: turnover,
           changePct: weightedChange,
           recent60ReturnPct: weightedChange,
-          oneYearReturnPct: weightedChange,
-          return1yPct: weightedChange,
-          heatPercentile: _heatPercentileFromReturn(weightedChange),
+          oneYearReturnPct: oneYearReturn,
+          return1yPct: oneYearReturn,
+          valuationPositionPct: valuationPosition,
+          positionPercentile: valuationPosition,
+          heatPercentile: heat,
           shareFlowScore: shareFlowScore,
+          shareChangePct5d: shareFlow?.shareChangePct5d,
+          shareChangeValueYuan5d: shareFlow?.shareChangeValueYuan5d,
           coverageStatus: coverageStatus,
-          flowSourceLabel: '缺近6个交易日份额历史',
+          flowSourceLabel: coverageStatus == EtfTopicCoverageStatus.complete
+              ? '近5日同主题ETF份额净申赎；ETF代表产品盘中主力资金仅作参考'
+              : '缺近6个交易日同主题ETF份额历史；ETF代表产品盘中主力资金仅作参考',
+          themeKey: first.themeKey,
           rowBucket: rowBucket,
           styleColumn: _topicStyleColumnFor(
-            oneYearReturnPct: weightedChange,
+            oneYearReturnPct: oneYearReturn,
             return1yRankPct: null,
-            valuationPositionPct: null,
+            valuationPositionPct: valuationPosition,
           ),
           score: _topicScore(
             mainNetFlowYuan: netFlow,
             turnoverAmountYuan: turnover,
             changePct: weightedChange,
             recent60ReturnPct: weightedChange,
-            oneYearReturnPct: weightedChange,
-            positionPercentile: null,
-            heatPercentile: _heatPercentileFromReturn(weightedChange),
+            oneYearReturnPct: oneYearReturn,
+            positionPercentile: valuationPosition,
+            heatPercentile: heat,
             shareFlowScore: shareFlowScore,
             coverageStatus: coverageStatus,
           ),
-          representativeEtfs: representatives.take(3).toList(),
+          representativeEtfs: representatives.take(5).toList(),
         ),
       );
     }
     signals.sort((left, right) => right.score.compareTo(left.score));
-    return signals.take(18).toList();
+    return signals
+        .take(topicMatrixOnly ? _topicMatrixMinimumBudget : 18)
+        .toList();
+  }
+
+  _TopicShareFlow? _topicShareFlowFromRepresentatives(List<EtfFlowItem> items) {
+    final flows = <_EtfShareHistoryFlow>[];
+    for (final item in items) {
+      final estimatedShares = item.estimatedShares;
+      final estimatedChange = item.estimatedShareChange;
+      final price = item.price;
+      if (estimatedShares == null ||
+          estimatedShares <= 0 ||
+          estimatedChange == null ||
+          price == null ||
+          price <= 0) {
+        continue;
+      }
+      flows.add(
+        EtfShareHistoryFlow(
+          shareChangePct5d: estimatedChange / estimatedShares * 100,
+          shareChangeValueYuan5d: estimatedChange * price,
+          turnoverAmountYuan: item.turnoverAmount ?? 0,
+          shareChangeShares: estimatedChange,
+        ),
+      );
+    }
+    if (flows.isEmpty) {
+      return null;
+    }
+    return _weightedTopicShareFlow(flows);
+  }
+
+  double? _etfThemeProxyReturn(List<EtfFlowItem> items) {
+    var weighted = 0.0;
+    var totalWeight = 0.0;
+    for (final item in items) {
+      final change = item.changePct;
+      if (change == null) {
+        continue;
+      }
+      final weight = math.max(item.turnoverAmount ?? 0, 1);
+      final annualizedProxy = change * 45;
+      weighted += annualizedProxy.clamp(-40, 120) * weight;
+      totalWeight += weight;
+    }
+    if (totalWeight <= 0) {
+      return null;
+    }
+    return weighted / totalWeight;
+  }
+
+  double? _etfThemeProxyPosition(List<EtfFlowItem> items) {
+    final proxyReturn = _etfThemeProxyReturn(items);
+    final heat = _heatPercentileFromReturn(proxyReturn);
+    if (heat == null) {
+      return null;
+    }
+    return heat.clamp(0.15, 0.92);
   }
 
   double? _weightedTopicChange(List<EtfFlowItem> items) {
@@ -2608,9 +4592,11 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
         ? 0
         : (1 - positionPercentile).clamp(0.0, 1.0) * 8;
     final shareFlowBonus = (shareFlowScore ?? 0).abs() * 16;
-    final coverageBonus = coverageStatus == EtfTopicCoverageStatus.complete
-        ? 40
-        : -120;
+    final coverageBonus = switch (coverageStatus) {
+      EtfTopicCoverageStatus.complete => 18,
+      EtfTopicCoverageStatus.missingShareHistory => -8,
+      EtfTopicCoverageStatus.missingRepresentativeEtf => -18,
+    };
     return flowYi * 18 +
         math.log(math.max(turnoverYi, 1)) * 10 +
         recent.abs() * 0.9 +
@@ -3030,18 +5016,12 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
         topicSignals
             .where((signal) => signal.rowBucket == EtfThemeFlowRow.inflow)
             .toList()
-          ..sort(
-            (left, right) =>
-                right.mainNetFlowYuan.compareTo(left.mainNetFlowYuan),
-          );
+          ..sort(_compareTopicDigestOpportunity);
     final outflowTopics =
         topicSignals
             .where((signal) => signal.rowBucket == EtfThemeFlowRow.outflow)
             .toList()
-          ..sort(
-            (left, right) =>
-                left.mainNetFlowYuan.compareTo(right.mainNetFlowYuan),
-          );
+          ..sort(_compareTopicDigestRisk);
     final topTopic = inflowTopics.isNotEmpty
         ? inflowTopics.first
         : topicSignals.isNotEmpty
@@ -3053,10 +5033,10 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
         headline: topTopic == null
             ? '题材资金矩阵已更新'
             : '主线流入：${topTopic.displayName}',
-        summary: 'ETF实时列表暂不可用，本次先按东方财富行业/概念板块主力资金展示题材矩阵。',
+        summary: 'ETF实时列表暂不可用，本次先展示题材板块位置；缺代表ETF份额时不做流入/流出判断。',
         bullets: <String>[
           if (topTopic != null)
-            '${topTopic.displayName}：主力净流${(topTopic.mainNetFlowYuan / 100000000).toStringAsFixed(1)}亿，位于${etfTopicFlowRowLabel(topTopic.rowBucket)} / ${etfTopicStyleColumnLabel(topTopic.styleColumn)}。',
+            '${topTopic.displayName}：近5日ETF份额${_topicShareFlowDigestText(topTopic)}，盘中主力${(topTopic.mainNetFlowYuan / 100000000).toStringAsFixed(1)}亿，位于${etfTopicFlowRowLabel(topTopic.rowBucket)} / ${etfTopicStyleColumnLabel(topTopic.styleColumn)}。',
           if (inflowTopics.length > 1)
             '其他流入题材：${inflowTopics.skip(1).take(3).map((signal) => signal.displayName).join('、')}。',
           if (outflowTopics.isNotEmpty)
@@ -3066,7 +5046,7 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
             .take(3)
             .map(
               (signal) =>
-                  '${signal.displayName}：${etfTopicStyleColumnLabel(signal.styleColumn)}，主力净流${(signal.mainNetFlowYuan / 100000000).toStringAsFixed(1)}亿。',
+                  '${signal.displayName}：${etfTopicStyleColumnLabel(signal.styleColumn)}，近5日ETF份额${_topicShareFlowDigestText(signal)}。',
             )
             .toList(),
         risks: <String>[
@@ -3074,9 +5054,9 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
               .take(3)
               .map(
                 (signal) =>
-                    '${signal.displayName}：主力净流${(signal.mainNetFlowYuan / 100000000).toStringAsFixed(1)}亿。',
+                    '${signal.displayName}：近5日ETF份额${_topicShareFlowDigestText(signal)}。',
               ),
-          'ETF实时列表不可用时，代表ETF会暂时缺失，先看题材板块资金方向。',
+          'ETF实时列表不可用时，代表ETF会暂时缺失，题材流向只保留观察。',
         ],
         suggestedAction: '先看矩阵确认资金流向，再看气泡图判断它是强势延续还是低位刚启动。',
       );
@@ -3096,10 +5076,10 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
       generatedAtIso: updatedAt.toIso8601String(),
       headline: topTopic == null ? '题材资金矩阵已更新' : '主线流入：${topTopic.displayName}',
       summary:
-          '全市场ETF成交$turnoverYi亿，ETF盘中主力$direction$flowYi亿。题材矩阵以东方财富行业/概念板块主力资金为主，ETF仅作为代表产品参考。',
+          '全市场ETF成交$turnoverYi亿，ETF盘中主力$direction$flowYi亿。题材矩阵先按ETF近5日份额净申赎和成交强度排序，再映射行业/概念作解释。',
       bullets: <String>[
         if (topTopic != null)
-          '${topTopic.displayName}：主力净流${(topTopic.mainNetFlowYuan / 100000000).toStringAsFixed(1)}亿，位于${etfTopicFlowRowLabel(topTopic.rowBucket)} / ${etfTopicStyleColumnLabel(topTopic.styleColumn)}。',
+          '${topTopic.displayName}：近5日ETF份额${_topicShareFlowDigestText(topTopic)}，盘中主力${(topTopic.mainNetFlowYuan / 100000000).toStringAsFixed(1)}亿，位于${etfTopicFlowRowLabel(topTopic.rowBucket)} / ${etfTopicStyleColumnLabel(topTopic.styleColumn)}。',
         if (inflowTopics.length > 1)
           '其他流入题材：${inflowTopics.skip(1).take(3).map((signal) => signal.displayName).join('、')}。',
         if (outflowTopics.isNotEmpty)
@@ -3109,7 +5089,7 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
           .take(3)
           .map(
             (signal) =>
-                '${signal.displayName}：${etfTopicStyleColumnLabel(signal.styleColumn)}，主力净流${(signal.mainNetFlowYuan / 100000000).toStringAsFixed(1)}亿。',
+                '${signal.displayName}：${etfTopicStyleColumnLabel(signal.styleColumn)}，近5日ETF份额${_topicShareFlowDigestText(signal)}。',
           )
           .toList(),
       risks: <String>[
@@ -3117,12 +5097,60 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
             .take(3)
             .map(
               (signal) =>
-                  '${signal.displayName}：主力净流${(signal.mainNetFlowYuan / 100000000).toStringAsFixed(1)}亿。',
+                  '${signal.displayName}：近5日ETF份额${_topicShareFlowDigestText(signal)}。',
             ),
-        '题材板块和ETF产品不是一回事，代表ETF仅用于辅助查看可交易载体。',
+        '题材板块和ETF产品不是一回事，代表ETF用于确认可交易载体的份额净申赎。',
       ],
       suggestedAction: '先看矩阵确认资金流向，再看气泡图判断它是强势延续还是低位刚启动。',
     );
+  }
+
+  String _topicShareFlowDigestText(EtfTopicSignal signal) {
+    if (signal.shareChangePct5d == null &&
+        signal.shareChangeValueYuan5d == null) {
+      return etfTopicCoverageStatusLabel(signal.coverageStatus);
+    }
+    final pct = signal.shareChangePct5d;
+    final valueYi = (signal.shareChangeValueYuan5d ?? 0) / 100000000;
+    final pctText = pct == null
+        ? '--'
+        : '${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(2)}%';
+    return '$pctText / ${valueYi >= 0 ? '+' : ''}${valueYi.toStringAsFixed(1)}亿';
+  }
+
+  int _compareTopicDigestOpportunity(
+    EtfTopicSignal left,
+    EtfTopicSignal right,
+  ) {
+    final scoreCompare = _topicDigestSortValue(
+      right,
+    ).compareTo(_topicDigestSortValue(left));
+    if (scoreCompare != 0) {
+      return scoreCompare;
+    }
+    return right.turnoverAmountYuan.compareTo(left.turnoverAmountYuan);
+  }
+
+  int _compareTopicDigestRisk(EtfTopicSignal left, EtfTopicSignal right) {
+    final scoreCompare = _topicDigestSortValue(
+      right,
+    ).compareTo(_topicDigestSortValue(left));
+    if (scoreCompare != 0) {
+      return scoreCompare;
+    }
+    return right.turnoverAmountYuan.compareTo(left.turnoverAmountYuan);
+  }
+
+  double _topicDigestSortValue(EtfTopicSignal signal) {
+    final shareValue = signal.shareChangeValueYuan5d;
+    if (shareValue != null && shareValue != 0) {
+      return shareValue.abs();
+    }
+    final sharePct = signal.shareChangePct5d;
+    if (sharePct != null && sharePct != 0) {
+      return sharePct.abs() * math.max(signal.turnoverAmountYuan, 1);
+    }
+    return signal.turnoverAmountYuan + signal.mainNetFlowYuan.abs() * 0.25;
   }
 
   @visibleForTesting
@@ -3156,7 +5184,7 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
 
   String _extractEastMoneyContentHtml(String body) {
     final match = RegExp(
-      r'content\s*:\s*"([\s\S]*?)"\s*,\s*records',
+      r'content\s*:\s*"([\s\S]*?)"\s*,\s*(?:records|arryear)',
     ).firstMatch(body);
     if (match == null) {
       return '';
@@ -3324,11 +5352,87 @@ class _ShareDisclosureResult {
   final SourceStatus status;
 }
 
+class _ShareHistoryResult {
+  const _ShareHistoryResult({required this.values, required this.status});
+
+  final Map<String, EtfShareHistoryFlow> values;
+  final SourceStatus status;
+}
+
 class _TopicSignalResult {
   const _TopicSignalResult({required this.signals, required this.status});
 
   final List<EtfTopicSignal> signals;
   final SourceStatus status;
+}
+
+class _EtfLedTopicSeed {
+  const _EtfLedTopicSeed({
+    required this.key,
+    required this.name,
+    required this.boardCode,
+    required this.themeKey,
+    required this.themeName,
+    required this.aliases,
+    required this.representatives,
+    required this.mainNetFlowYuan,
+    required this.turnoverAmountYuan,
+    required this.score,
+    this.changePct,
+    this.shareFlow,
+    this.subjectTag,
+  });
+
+  final String key;
+  final String name;
+  final String boardCode;
+  final String themeKey;
+  final String themeName;
+  final Set<String> aliases;
+  final List<EtfFlowItem> representatives;
+  final double mainNetFlowYuan;
+  final double turnoverAmountYuan;
+  final double? changePct;
+  final _TopicShareFlow? shareFlow;
+  final _EtfSubjectTag? subjectTag;
+  final double score;
+}
+
+class _EtfSubjectTag {
+  const _EtfSubjectTag({required this.code, required this.name});
+
+  final String code;
+  final String name;
+}
+
+class _EtfSubjectTagFetchResult {
+  const _EtfSubjectTagFetchResult({
+    required this.tagsByEtfCode,
+    required this.requestedCount,
+    required this.failedCount,
+    this.firstError,
+  });
+
+  final Map<String, List<_EtfSubjectTag>> tagsByEtfCode;
+  final int requestedCount;
+  final int failedCount;
+  final String? firstError;
+
+  String get statusDetail {
+    if (requestedCount == 0) {
+      return '基金主题标签未请求：ETF实时列表为空';
+    }
+    if (tagsByEtfCode.isEmpty) {
+      final suffix = firstError == null ? '' : '，首个错误：$firstError';
+      return '基金主题标签未命中：请求$requestedCount只ETF，失败$failedCount只$suffix';
+    }
+    final tagCount = tagsByEtfCode.values.fold<int>(
+      0,
+      (sum, tags) => sum + tags.length,
+    );
+    final failureSuffix = failedCount == 0 ? '' : '，失败$failedCount只';
+    return '基金主题标签覆盖${tagsByEtfCode.length}/$requestedCount只ETF，标签$tagCount个$failureSuffix';
+  }
 }
 
 class _TopicBoardRow {
@@ -3361,6 +5465,45 @@ class _TopicBoardRow {
   final double? recent60ReturnPct;
   final double? oneYearReturnPct;
   final double? yearToDateReturnPct;
+}
+
+class _TopicComponent {
+  const _TopicComponent({required this.code, required this.name});
+
+  final String code;
+  final String name;
+}
+
+class _EtfHoldingSnapshot {
+  const _EtfHoldingSnapshot({required this.holdings});
+
+  final List<_EtfHolding> holdings;
+}
+
+class _EtfHolding {
+  const _EtfHolding({
+    required this.stockCode,
+    required this.stockName,
+    this.weightPct,
+  });
+
+  final String stockCode;
+  final String stockName;
+  final double? weightPct;
+}
+
+class _TopicEtfComponentMatch {
+  const _TopicEtfComponentMatch({
+    required this.overlapCount,
+    required this.overlapWeightPct,
+    required this.strongMatch,
+    required this.overlapNames,
+  });
+
+  final int overlapCount;
+  final double overlapWeightPct;
+  final bool strongMatch;
+  final List<String> overlapNames;
 }
 
 class _TopicHistoryReturns {
@@ -3404,11 +5547,13 @@ class EtfShareHistoryFlow {
     required this.shareChangePct5d,
     required this.shareChangeValueYuan5d,
     required this.turnoverAmountYuan,
+    this.shareChangeShares,
   });
 
   final double shareChangePct5d;
   final double shareChangeValueYuan5d;
   final double turnoverAmountYuan;
+  final double? shareChangeShares;
 }
 
 typedef _EtfShareHistoryFlow = EtfShareHistoryFlow;
@@ -3445,6 +5590,11 @@ class _TopicDefinition {
   final List<String> valuationKeys;
 }
 
+const Map<String, Set<String>> _topicSeedEtfCodes = <String, Set<String>>{
+  'communication_equipment': <String>{'515880', '515050', '159994'},
+  'artificial_intelligence': <String>{'515880', '515050', '159994', '159381'},
+};
+
 class _CachedShareDisclosure {
   const _CachedShareDisclosure({
     required this.disclosure,
@@ -3455,6 +5605,13 @@ class _CachedShareDisclosure {
   final EtfShareFlowDisclosure? disclosure;
   final DateTime fetchedAt;
   final String? errorMessage;
+}
+
+class _CachedEtfSubjects {
+  const _CachedEtfSubjects({required this.tags, required this.fetchedAt});
+
+  final List<_EtfSubjectTag> tags;
+  final DateTime fetchedAt;
 }
 
 const EtfThemeDefinition _otherTheme = EtfThemeDefinition(
@@ -3653,7 +5810,7 @@ const List<_TopicDefinition> _topicDefinitions = <_TopicDefinition>[
     name: '通信设备',
     boardCode: 'BK0485',
     etfThemeKeys: <String>['communication'],
-    etfAliases: <String>['通信', '5G'],
+    etfAliases: <String>['通信', '5G', 'CPO', '光模块', '光通信', '算力', '数据中心'],
     valuationKeys: <String>['931160', 'CS通信', '通信设备'],
   ),
   _TopicDefinition(
@@ -3775,7 +5932,7 @@ const List<EtfThemeDefinition> _themeDefinitions = <EtfThemeDefinition>[
     name: '通信',
     indexCode: '931160',
     indexName: 'CS通信',
-    aliases: <String>['通信', '5G', '通讯', '电信', 'CPO', '光模块', '光通信'],
+    aliases: <String>['通信', '5G', '通讯', '电信', 'CPO', '光模块', '光通信', '数据中心'],
   ),
   EtfThemeDefinition(
     key: 'bank',
@@ -3831,7 +5988,19 @@ const List<EtfThemeDefinition> _themeDefinitions = <EtfThemeDefinition>[
     name: '科技/AI',
     indexCode: '930713',
     indexName: '中证人工智能',
-    aliases: <String>['人工智能', 'AI', '云计算', '软件', '算力', '数据', '互联网', '科技'],
+    aliases: <String>[
+      '人工智能',
+      'AI',
+      '云计算',
+      '软件',
+      '算力',
+      '数据',
+      '数据中心',
+      '互联网',
+      '科技',
+      'CPO',
+      '光模块',
+    ],
   ),
   EtfThemeDefinition(
     key: 'csi300',

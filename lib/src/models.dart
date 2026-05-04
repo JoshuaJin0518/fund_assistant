@@ -174,6 +174,18 @@ int intFromJson(dynamic value, [int fallback = 0]) {
   return parsed.round();
 }
 
+int? tryParseInt(dynamic value) {
+  return tryParseNum(value)?.round();
+}
+
+bool boolFromJson(dynamic value) {
+  if (value is bool) {
+    return value;
+  }
+  final normalized = value?.toString().trim().toLowerCase() ?? '';
+  return normalized == 'true' || normalized == '1' || normalized == 'yes';
+}
+
 int scoreFromJson(dynamic value) {
   final score = intFromJson(value);
   if (score < 0) {
@@ -653,7 +665,7 @@ String etfFlowModeLabel(EtfFlowMode mode) {
 String etfFlowModeDescription(EtfFlowMode mode) {
   switch (mode) {
     case EtfFlowMode.shareFlow:
-      return '披露申购赎回为主，本地估算份额变化为近端增强。';
+      return '交易所近5日份额历史优先，披露申购赎回和本地基线作兜底。';
     case EtfFlowMode.intradayMainFlow:
       return '东方财富盘中主力净流，适合观察短线热度。';
   }
@@ -819,7 +831,7 @@ EtfTopicCoverageStatus etfTopicCoverageStatusFromId(String? value) {
 String etfTopicCoverageStatusLabel(EtfTopicCoverageStatus status) {
   switch (status) {
     case EtfTopicCoverageStatus.complete:
-      return '可入矩阵';
+      return '份额完整';
     case EtfTopicCoverageStatus.missingRepresentativeEtf:
       return '缺代表ETF';
     case EtfTopicCoverageStatus.missingShareHistory:
@@ -1041,6 +1053,9 @@ class MainlineAiInterpretation {
     this.bullets = const <String>[],
     this.watchItems = const <String>[],
     this.risks = const <String>[],
+    this.riskFactors = const <String>[],
+    this.keyInsights = const <String>[],
+    this.historicalContext = '',
     this.updatedAtIso = '',
   });
 
@@ -1050,6 +1065,9 @@ class MainlineAiInterpretation {
   final List<String> bullets;
   final List<String> watchItems;
   final List<String> risks;
+  final List<String> riskFactors;
+  final List<String> keyInsights;
+  final String historicalContext;
   final String updatedAtIso;
 
   DateTime? get updatedAt =>
@@ -1062,6 +1080,9 @@ class MainlineAiInterpretation {
     List<String>? bullets,
     List<String>? watchItems,
     List<String>? risks,
+    List<String>? riskFactors,
+    List<String>? keyInsights,
+    String? historicalContext,
     String? updatedAtIso,
   }) {
     return MainlineAiInterpretation(
@@ -1071,6 +1092,9 @@ class MainlineAiInterpretation {
       bullets: bullets ?? this.bullets,
       watchItems: watchItems ?? this.watchItems,
       risks: risks ?? this.risks,
+      riskFactors: riskFactors ?? this.riskFactors,
+      keyInsights: keyInsights ?? this.keyInsights,
+      historicalContext: historicalContext ?? this.historicalContext,
       updatedAtIso: updatedAtIso ?? this.updatedAtIso,
     );
   }
@@ -1083,6 +1107,9 @@ class MainlineAiInterpretation {
       'bullets': bullets,
       'watchItems': watchItems,
       'risks': risks,
+      'riskFactors': riskFactors,
+      'keyInsights': keyInsights,
+      'historicalContext': historicalContext,
       'updatedAtIso': updatedAtIso,
     };
   }
@@ -1095,6 +1122,9 @@ class MainlineAiInterpretation {
       bullets: stringListFromJson(json['bullets']).take(4).toList(),
       watchItems: stringListFromJson(json['watchItems']).take(4).toList(),
       risks: stringListFromJson(json['risks']).take(4).toList(),
+      riskFactors: stringListFromJson(json['riskFactors']).take(3).toList(),
+      keyInsights: stringListFromJson(json['keyInsights']).take(3).toList(),
+      historicalContext: json['historicalContext']?.toString() ?? '',
       updatedAtIso: json['updatedAtIso']?.toString() ?? '',
     );
   }
@@ -1312,15 +1342,15 @@ class EtfFlowItem {
     int? market,
     String? name,
     String? quoteUrl,
-    double? price,
-    double? changePct,
-    double? turnoverAmount,
-    double? totalMarketValue,
-    double? freeFloatMarketValue,
-    double? intradayMainNetFlow,
-    double? netFlowTurnoverRatio,
-    double? estimatedShares,
-    double? estimatedShareChange,
+    Object? price = _copySentinel,
+    Object? changePct = _copySentinel,
+    Object? turnoverAmount = _copySentinel,
+    Object? totalMarketValue = _copySentinel,
+    Object? freeFloatMarketValue = _copySentinel,
+    Object? intradayMainNetFlow = _copySentinel,
+    Object? netFlowTurnoverRatio = _copySentinel,
+    Object? estimatedShares = _copySentinel,
+    Object? estimatedShareChange = _copySentinel,
     EtfShareFlowDisclosure? shareFlowDisclosure,
     double? shareFlowConfidence,
     double? flowRatioPercentile,
@@ -1344,15 +1374,31 @@ class EtfFlowItem {
       market: market ?? this.market,
       name: name ?? this.name,
       quoteUrl: quoteUrl ?? this.quoteUrl,
-      price: price ?? this.price,
-      changePct: changePct ?? this.changePct,
-      turnoverAmount: turnoverAmount ?? this.turnoverAmount,
-      totalMarketValue: totalMarketValue ?? this.totalMarketValue,
-      freeFloatMarketValue: freeFloatMarketValue ?? this.freeFloatMarketValue,
-      intradayMainNetFlow: intradayMainNetFlow ?? this.intradayMainNetFlow,
-      netFlowTurnoverRatio: netFlowTurnoverRatio ?? this.netFlowTurnoverRatio,
-      estimatedShares: estimatedShares ?? this.estimatedShares,
-      estimatedShareChange: estimatedShareChange ?? this.estimatedShareChange,
+      price: identical(price, _copySentinel) ? this.price : price as double?,
+      changePct: identical(changePct, _copySentinel)
+          ? this.changePct
+          : changePct as double?,
+      turnoverAmount: identical(turnoverAmount, _copySentinel)
+          ? this.turnoverAmount
+          : turnoverAmount as double?,
+      totalMarketValue: identical(totalMarketValue, _copySentinel)
+          ? this.totalMarketValue
+          : totalMarketValue as double?,
+      freeFloatMarketValue: identical(freeFloatMarketValue, _copySentinel)
+          ? this.freeFloatMarketValue
+          : freeFloatMarketValue as double?,
+      intradayMainNetFlow: identical(intradayMainNetFlow, _copySentinel)
+          ? this.intradayMainNetFlow
+          : intradayMainNetFlow as double?,
+      netFlowTurnoverRatio: identical(netFlowTurnoverRatio, _copySentinel)
+          ? this.netFlowTurnoverRatio
+          : netFlowTurnoverRatio as double?,
+      estimatedShares: identical(estimatedShares, _copySentinel)
+          ? this.estimatedShares
+          : estimatedShares as double?,
+      estimatedShareChange: identical(estimatedShareChange, _copySentinel)
+          ? this.estimatedShareChange
+          : estimatedShareChange as double?,
       shareFlowDisclosure: shareFlowDisclosure ?? this.shareFlowDisclosure,
       shareFlowConfidence: shareFlowConfidence ?? this.shareFlowConfidence,
       flowRatioPercentile: flowRatioPercentile ?? this.flowRatioPercentile,
@@ -1773,6 +1819,7 @@ class EtfTopicSignal {
     this.shareChangeValueYuan5d,
     this.coverageStatus = EtfTopicCoverageStatus.complete,
     this.flowSourceLabel = '',
+    this.themeKey = '',
     this.score = 0,
     this.representativeEtfs = const <EtfFlowItem>[],
   });
@@ -1797,6 +1844,7 @@ class EtfTopicSignal {
   final double? shareChangeValueYuan5d;
   final EtfTopicCoverageStatus coverageStatus;
   final String flowSourceLabel;
+  final String themeKey;
   final EtfThemeFlowRow rowBucket;
   final EtfTopicStyleColumn styleColumn;
   final double score;
@@ -1827,6 +1875,7 @@ class EtfTopicSignal {
     Object? shareChangeValueYuan5d = _copySentinel,
     EtfTopicCoverageStatus? coverageStatus,
     String? flowSourceLabel,
+    String? themeKey,
     EtfThemeFlowRow? rowBucket,
     EtfTopicStyleColumn? styleColumn,
     double? score,
@@ -1869,6 +1918,7 @@ class EtfTopicSignal {
           : shareChangeValueYuan5d as double?,
       coverageStatus: coverageStatus ?? this.coverageStatus,
       flowSourceLabel: flowSourceLabel ?? this.flowSourceLabel,
+      themeKey: themeKey ?? this.themeKey,
       rowBucket: rowBucket ?? this.rowBucket,
       styleColumn: styleColumn ?? this.styleColumn,
       score: score ?? this.score,
@@ -1898,6 +1948,7 @@ class EtfTopicSignal {
       'shareChangeValueYuan5d': _compactNumber(shareChangeValueYuan5d, 0),
       'coverageStatus': etfTopicCoverageStatusId(coverageStatus),
       'flowSourceLabel': flowSourceLabel,
+      'themeKey': themeKey,
       'rowBucket': etfThemeFlowRowId(rowBucket),
       'styleColumn': etfTopicStyleColumnId(styleColumn),
       'score': _compactNumber(score, 4),
@@ -1962,6 +2013,7 @@ class EtfTopicSignal {
         json['coverageStatus']?.toString(),
       ),
       flowSourceLabel: json['flowSourceLabel']?.toString() ?? '',
+      themeKey: json['themeKey']?.toString() ?? '',
       rowBucket: etfThemeFlowRowFromId(json['rowBucket']?.toString()),
       styleColumn: etfTopicStyleColumnFromId(json['styleColumn']?.toString()),
       score: tryParseNum(json['score']) ?? 0,
@@ -2099,18 +2151,74 @@ class EtfFlowSnapshotSummary {
     EtfThemeFlowRow row,
     EtfTopicStyleColumn column,
   ) {
-    final signals = topicSignals
+    final signals = matrixTopicSignals()
         .where(
-          (signal) =>
-              signal.coverageStatus == EtfTopicCoverageStatus.complete &&
-              signal.valuationPositionPct != null &&
-              signal.return1yPct != null &&
-              signal.rowBucket == row &&
-              signal.styleColumn == column,
+          (signal) => signal.rowBucket == row && signal.styleColumn == column,
         )
         .toList();
     signals.sort((left, right) => right.score.compareTo(left.score));
     return signals;
+  }
+
+  List<EtfTopicSignal> matrixTopicSignals() {
+    final signals = <EtfTopicSignal>[];
+    final seenTopicKeys = <String>{};
+    final seenEtfSets = <String>{};
+    final ranked = topicSignals.where(_isDisplayableMatrixTopicSignal).toList()
+      ..sort((left, right) => right.score.compareTo(left.score));
+    for (final signal in ranked) {
+      final topicKey = _matrixTopicNameKey(signal.displayName);
+      final etfSetKey = _matrixTopicEtfSetKey(signal);
+      if (topicKey.isNotEmpty && !seenTopicKeys.add(topicKey)) {
+        continue;
+      }
+      if (etfSetKey.isNotEmpty && !seenEtfSets.add(etfSetKey)) {
+        continue;
+      }
+      signals.add(signal);
+    }
+    signals.sort((left, right) => right.score.compareTo(left.score));
+    return signals;
+  }
+
+  bool _isDisplayableMatrixTopicSignal(EtfTopicSignal signal) {
+    return signal.coverageStatus !=
+            EtfTopicCoverageStatus.missingRepresentativeEtf &&
+        signal.displayName.trim().isNotEmpty &&
+        signal.boardCode.trim().isNotEmpty &&
+        _hasTopicDisplayEvidence(signal);
+  }
+
+  bool _hasTopicDisplayEvidence(EtfTopicSignal signal) {
+    return signal.shareChangePct5d != null ||
+        signal.shareChangeValueYuan5d != null ||
+        signal.turnoverAmountYuan > 0 ||
+        signal.mainNetFlowYuan != 0 ||
+        signal.valuationPositionPct != null ||
+        signal.return1yPct != null ||
+        signal.oneYearReturnPct != null ||
+        signal.representativeEtfs.isNotEmpty;
+  }
+
+  String _matrixTopicNameKey(String value) {
+    return value
+        .toUpperCase()
+        .replaceAll(RegExp(r'ETF|Ⅱ|II|概念|板块|指数|中证|国证|上证|深证'), '')
+        .replaceAll(RegExp(r'[^0-9A-Z\u4e00-\u9fa5]+'), '')
+        .trim();
+  }
+
+  String _matrixTopicEtfSetKey(EtfTopicSignal signal) {
+    final codes =
+        signal.representativeEtfs
+            .map((item) => item.code.trim())
+            .where((code) => code.isNotEmpty)
+            .toList()
+          ..sort();
+    if (codes.isEmpty) {
+      return '';
+    }
+    return codes.first;
   }
 
   List<EtfThemeSignal> themeSignalsForMode(EtfFlowMode mode) {
@@ -3272,6 +3380,394 @@ String mainlineMarketStateLabel(MainlineMarketState state) {
       return '观察';
     case MainlineMarketState.insufficient:
       return '样本不足';
+  }
+}
+
+enum MainlineSwarmMode { weightOptimization, agentVoting, hybrid }
+
+const List<MainlineSwarmMode> mainlineSwarmModeOrder = <MainlineSwarmMode>[
+  MainlineSwarmMode.weightOptimization,
+  MainlineSwarmMode.agentVoting,
+  MainlineSwarmMode.hybrid,
+];
+
+String mainlineSwarmModeId(MainlineSwarmMode mode) {
+  switch (mode) {
+    case MainlineSwarmMode.weightOptimization:
+      return 'weight_optimization';
+    case MainlineSwarmMode.agentVoting:
+      return 'agent_voting';
+    case MainlineSwarmMode.hybrid:
+      return 'hybrid';
+  }
+}
+
+MainlineSwarmMode mainlineSwarmModeFromId(String? value) {
+  switch (value) {
+    case 'agent_voting':
+      return MainlineSwarmMode.agentVoting;
+    case 'hybrid':
+      return MainlineSwarmMode.hybrid;
+    case 'weight_optimization':
+    default:
+      return MainlineSwarmMode.weightOptimization;
+  }
+}
+
+String mainlineSwarmModeLabel(MainlineSwarmMode mode) {
+  switch (mode) {
+    case MainlineSwarmMode.weightOptimization:
+      return '权重寻优';
+    case MainlineSwarmMode.agentVoting:
+      return '多智能体投票';
+    case MainlineSwarmMode.hybrid:
+      return '混合模式';
+  }
+}
+
+String mainlineSwarmModeDescription(MainlineSwarmMode mode) {
+  switch (mode) {
+    case MainlineSwarmMode.weightOptimization:
+      return '用历史净值和回测表现挑权重，最适合做默认排序和日常观察。';
+    case MainlineSwarmMode.agentVoting:
+      return '六个规则角色分别打分，适合看分歧和风险，不一定最适合排序。';
+    case MainlineSwarmMode.hybrid:
+      return '先权重寻优，再用投票校验；分歧大时会更保守。';
+  }
+}
+
+enum MainlineFactorAxis {
+  trend,
+  momentum,
+  pricePosition,
+  riskDefense,
+  holdingResonance,
+  capitalHeat,
+}
+
+const List<MainlineFactorAxis> mainlineFactorAxisOrder = <MainlineFactorAxis>[
+  MainlineFactorAxis.trend,
+  MainlineFactorAxis.momentum,
+  MainlineFactorAxis.pricePosition,
+  MainlineFactorAxis.riskDefense,
+  MainlineFactorAxis.holdingResonance,
+  MainlineFactorAxis.capitalHeat,
+];
+
+String mainlineFactorAxisId(MainlineFactorAxis axis) {
+  switch (axis) {
+    case MainlineFactorAxis.trend:
+      return 'trend';
+    case MainlineFactorAxis.momentum:
+      return 'momentum';
+    case MainlineFactorAxis.pricePosition:
+      return 'price_position';
+    case MainlineFactorAxis.riskDefense:
+      return 'risk_defense';
+    case MainlineFactorAxis.holdingResonance:
+      return 'holding_resonance';
+    case MainlineFactorAxis.capitalHeat:
+      return 'capital_heat';
+  }
+}
+
+MainlineFactorAxis mainlineFactorAxisFromId(String? value) {
+  switch (value) {
+    case 'momentum':
+      return MainlineFactorAxis.momentum;
+    case 'price_position':
+      return MainlineFactorAxis.pricePosition;
+    case 'risk_defense':
+      return MainlineFactorAxis.riskDefense;
+    case 'holding_resonance':
+      return MainlineFactorAxis.holdingResonance;
+    case 'capital_heat':
+      return MainlineFactorAxis.capitalHeat;
+    case 'trend':
+    default:
+      return MainlineFactorAxis.trend;
+  }
+}
+
+String mainlineFactorAxisLabel(MainlineFactorAxis axis) {
+  switch (axis) {
+    case MainlineFactorAxis.trend:
+      return '主线趋势';
+    case MainlineFactorAxis.momentum:
+      return '动量强度';
+    case MainlineFactorAxis.pricePosition:
+      return '价格位置';
+    case MainlineFactorAxis.riskDefense:
+      return '风险防守';
+    case MainlineFactorAxis.holdingResonance:
+      return '持仓共振';
+    case MainlineFactorAxis.capitalHeat:
+      return '资金热度';
+  }
+}
+
+class MainlineFactorScore {
+  const MainlineFactorScore({
+    required this.axis,
+    required this.score,
+    required this.weight,
+    this.evidence = '',
+  });
+
+  final MainlineFactorAxis axis;
+  final double score;
+  final double weight;
+  final String evidence;
+
+  String get label => mainlineFactorAxisLabel(axis);
+
+  MainlineFactorScore copyWith({
+    MainlineFactorAxis? axis,
+    double? score,
+    double? weight,
+    String? evidence,
+  }) {
+    return MainlineFactorScore(
+      axis: axis ?? this.axis,
+      score: score ?? this.score,
+      weight: weight ?? this.weight,
+      evidence: evidence ?? this.evidence,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'axis': mainlineFactorAxisId(axis),
+      'label': label,
+      'score': _compactNumber(score, 2),
+      'weight': _compactNumber(weight, 4),
+      'evidence': evidence,
+    };
+  }
+
+  factory MainlineFactorScore.fromJson(Map<String, dynamic> json) {
+    return MainlineFactorScore(
+      axis: mainlineFactorAxisFromId(json['axis']?.toString()),
+      score: (tryParseNum(json['score']) ?? 0).clamp(0, 100).toDouble(),
+      weight: (tryParseNum(json['weight']) ?? 0).clamp(0, 1).toDouble(),
+      evidence: json['evidence']?.toString() ?? '',
+    );
+  }
+}
+
+class MainlineAgentVote {
+  const MainlineAgentVote({
+    required this.role,
+    required this.stance,
+    required this.score,
+    required this.reason,
+  });
+
+  final String role;
+  final String stance;
+  final double score;
+  final String reason;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'role': role,
+      'stance': stance,
+      'score': _compactNumber(score, 2),
+      'reason': reason,
+    };
+  }
+
+  factory MainlineAgentVote.fromJson(Map<String, dynamic> json) {
+    return MainlineAgentVote(
+      role: nonEmptyOrFallback(json['role']?.toString(), '规则角色'),
+      stance: nonEmptyOrFallback(json['stance']?.toString(), '中性'),
+      score: (tryParseNum(json['score']) ?? 50).clamp(0, 100).toDouble(),
+      reason: nonEmptyOrFallback(json['reason']?.toString(), '暂无'),
+    );
+  }
+}
+
+class MainlineSwarmAnalysis {
+  const MainlineSwarmAnalysis({
+    required this.mode,
+    this.engine = '规则蜂群',
+    required this.generatedAtIso,
+    required this.totalScore,
+    required this.conclusion,
+    required this.actionBias,
+    required this.positionBias,
+    required this.triggerCondition,
+    required this.maxRisk,
+    required this.evidenceChain,
+    required this.confidence,
+    this.deepAnalysis = '',
+    this.factorInteraction = '',
+    this.trendJudgment = '',
+    this.factors = const <MainlineFactorScore>[],
+    this.votes = const <MainlineAgentVote>[],
+    this.sourceStatuses = const <SourceStatus>[],
+  });
+
+  final MainlineSwarmMode mode;
+  final String engine;
+  final String generatedAtIso;
+  final double totalScore;
+  final String conclusion;
+  final String actionBias;
+  final String positionBias;
+  final String triggerCondition;
+  final String maxRisk;
+  final String evidenceChain;
+  final double confidence;
+  final String deepAnalysis;
+  final String factorInteraction;
+  final String trendJudgment;
+  final List<MainlineFactorScore> factors;
+  final List<MainlineAgentVote> votes;
+  final List<SourceStatus> sourceStatuses;
+
+  DateTime get generatedAt =>
+      DateTime.tryParse(generatedAtIso) ?? DateTime.now();
+
+  bool get isAiEnhanced => engine.contains('AI');
+
+  MainlineSwarmAnalysis copyWith({
+    MainlineSwarmMode? mode,
+    String? engine,
+    String? generatedAtIso,
+    double? totalScore,
+    String? conclusion,
+    String? actionBias,
+    String? positionBias,
+    String? triggerCondition,
+    String? maxRisk,
+    String? evidenceChain,
+    double? confidence,
+    String? deepAnalysis,
+    String? factorInteraction,
+    String? trendJudgment,
+    List<MainlineFactorScore>? factors,
+    List<MainlineAgentVote>? votes,
+    List<SourceStatus>? sourceStatuses,
+  }) {
+    return MainlineSwarmAnalysis(
+      mode: mode ?? this.mode,
+      engine: engine ?? this.engine,
+      generatedAtIso: generatedAtIso ?? this.generatedAtIso,
+      totalScore: totalScore ?? this.totalScore,
+      conclusion: conclusion ?? this.conclusion,
+      actionBias: actionBias ?? this.actionBias,
+      positionBias: positionBias ?? this.positionBias,
+      triggerCondition: triggerCondition ?? this.triggerCondition,
+      maxRisk: maxRisk ?? this.maxRisk,
+      evidenceChain: evidenceChain ?? this.evidenceChain,
+      confidence: confidence ?? this.confidence,
+      deepAnalysis: deepAnalysis ?? this.deepAnalysis,
+      factorInteraction: factorInteraction ?? this.factorInteraction,
+      trendJudgment: trendJudgment ?? this.trendJudgment,
+      factors: factors ?? this.factors,
+      votes: votes ?? this.votes,
+      sourceStatuses: sourceStatuses ?? this.sourceStatuses,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'mode': mainlineSwarmModeId(mode),
+      'engine': engine,
+      'generatedAtIso': generatedAtIso,
+      'totalScore': _compactNumber(totalScore, 2),
+      'conclusion': conclusion,
+      'actionBias': actionBias,
+      'positionBias': positionBias,
+      'triggerCondition': triggerCondition,
+      'maxRisk': maxRisk,
+      'evidenceChain': evidenceChain,
+      'confidence': _compactNumber(confidence, 4),
+      'deepAnalysis': deepAnalysis,
+      'factorInteraction': factorInteraction,
+      'trendJudgment': trendJudgment,
+      'factors': factors.map((factor) => factor.toJson()).toList(),
+      'votes': votes.map((vote) => vote.toJson()).toList(),
+      'sourceStatuses': sourceStatuses
+          .map((status) => status.toJson())
+          .toList(),
+    };
+  }
+
+  factory MainlineSwarmAnalysis.fromJson(Map<String, dynamic> json) {
+    return MainlineSwarmAnalysis(
+      mode: mainlineSwarmModeFromId(json['mode']?.toString()),
+      engine: nonEmptyOrFallback(json['engine']?.toString(), '规则蜂群'),
+      generatedAtIso:
+          json['generatedAtIso']?.toString() ??
+          DateTime.now().toIso8601String(),
+      totalScore: (tryParseNum(json['totalScore']) ?? 0)
+          .clamp(0, 100)
+          .toDouble(),
+      conclusion: nonEmptyOrFallback(json['conclusion']?.toString(), '中性'),
+      actionBias: nonEmptyOrFallback(json['actionBias']?.toString(), '保持观察。'),
+      positionBias: nonEmptyOrFallback(
+        json['positionBias']?.toString(),
+        '维持当前节奏。',
+      ),
+      triggerCondition: nonEmptyOrFallback(
+        json['triggerCondition']?.toString(),
+        '等待更多证据确认。',
+      ),
+      maxRisk: nonEmptyOrFallback(json['maxRisk']?.toString(), '样本或行情证据不足。'),
+      evidenceChain: nonEmptyOrFallback(
+        json['evidenceChain']?.toString(),
+        '基于主线规则和公开行情材料。',
+      ),
+      confidence: (tryParseNum(json['confidence']) ?? 0.5)
+          .clamp(0, 1)
+          .toDouble(),
+      deepAnalysis: json['deepAnalysis']?.toString() ?? '',
+      factorInteraction: json['factorInteraction']?.toString() ?? '',
+      trendJudgment: json['trendJudgment']?.toString() ?? '',
+      factors: (json['factors'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) =>
+                MainlineFactorScore.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(),
+      votes: (json['votes'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) =>
+                MainlineAgentVote.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(),
+      sourceStatuses: (json['sourceStatuses'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) => SourceStatus.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(),
+    );
+  }
+
+  Map<String, dynamic> toCompactPromptJson() {
+    return <String, dynamic>{
+      'mode': mainlineSwarmModeLabel(mode),
+      'engine': engine,
+      'totalScore': _compactNumber(totalScore, 2),
+      'conclusion': conclusion,
+      'actionBias': actionBias,
+      'positionBias': positionBias,
+      'triggerCondition': triggerCondition,
+      'maxRisk': maxRisk,
+      'evidenceChain': evidenceChain,
+      'confidence': _compactNumber(confidence, 2),
+      'deepAnalysis': deepAnalysis,
+      'factorInteraction': factorInteraction,
+      'trendJudgment': trendJudgment,
+      'factors': factors.map((factor) => factor.toJson()).toList(),
+      'votes': votes.map((vote) => vote.toJson()).toList(),
+      'sourceStatuses': sourceStatuses.map(_compactSourceStatusJson).toList(),
+    };
   }
 }
 
@@ -4437,6 +4933,32 @@ class RepresentativeStock {
       'relatedNewsTitles': relatedNewsTitles,
     };
   }
+
+  factory RepresentativeStock.fromJson(Map<String, dynamic> json) {
+    final code = json['code']?.toString().trim() ?? '';
+    return RepresentativeStock(
+      code: code,
+      name: stockDisplayNameForCode(
+        code,
+        fallbackName: json['name']?.toString(),
+      ),
+      marketSymbol: json['marketSymbol']?.toString() ?? '',
+      secId: json['secId']?.toString() ?? '',
+      aggregateWeightPct: tryParseNum(json['aggregateWeightPct']) ?? 0,
+      weightedScore: tryParseNum(json['weightedScore']) ?? 0,
+      fundCount: intFromJson(json['fundCount']),
+      priorityFundCount: intFromJson(json['priorityFundCount']),
+      reason: json['reason']?.toString() ?? '',
+      sourceFunds: stringListFromJson(json['sourceFunds']),
+      holdingScore: tryParseNum(json['holdingScore']) ?? 0,
+      marketScore: tryParseNum(json['marketScore']) ?? 0,
+      newsScore: tryParseNum(json['newsScore']) ?? 0,
+      totalScore: tryParseNum(json['totalScore']) ?? 0,
+      isHoldingFocus: boolFromJson(json['isHoldingFocus']),
+      isSectorLeader: boolFromJson(json['isSectorLeader']),
+      relatedNewsTitles: stringListFromJson(json['relatedNewsTitles']),
+    );
+  }
 }
 
 class StockSelectionResult {
@@ -4490,6 +5012,32 @@ class StockSelectionResult {
           .toList(),
       'summary': summary,
     };
+  }
+
+  factory StockSelectionResult.fromJson(Map<String, dynamic> json) {
+    return StockSelectionResult(
+      holdingFocusStocks:
+          (json['holdingFocusStocks'] as List<dynamic>? ?? <dynamic>[])
+              .whereType<Map>()
+              .map(
+                (entry) => RepresentativeStock.fromJson(
+                  Map<String, dynamic>.from(entry),
+                ),
+              )
+              .where((stock) => stock.code.trim().isNotEmpty)
+              .toList(),
+      sectorLeaderStocks:
+          (json['sectorLeaderStocks'] as List<dynamic>? ?? <dynamic>[])
+              .whereType<Map>()
+              .map(
+                (entry) => RepresentativeStock.fromJson(
+                  Map<String, dynamic>.from(entry),
+                ),
+              )
+              .where((stock) => stock.code.trim().isNotEmpty)
+              .toList(),
+      summary: json['summary']?.toString() ?? '',
+    );
   }
 }
 
@@ -4548,6 +5096,23 @@ class StockQuote {
       'quoteTime': quoteTime,
     };
   }
+
+  factory StockQuote.fromJson(Map<String, dynamic> json) {
+    final code = json['code']?.toString().trim() ?? '';
+    return StockQuote(
+      code: code,
+      name: stockDisplayNameForCode(
+        code,
+        fallbackName: json['name']?.toString(),
+      ),
+      currentPrice: tryParseNum(json['currentPrice']),
+      previousClose: tryParseNum(json['previousClose']),
+      changePct: tryParseNum(json['changePct']),
+      changeAmount: tryParseNum(json['changeAmount']),
+      tradeAmountYuan: tryParseNum(json['tradeAmountYuan']),
+      quoteTime: json['quoteTime']?.toString(),
+    );
+  }
 }
 
 class NewsSignal {
@@ -4582,6 +5147,19 @@ class NewsSignal {
       'targetName': targetName,
       'summary': summary,
     };
+  }
+
+  factory NewsSignal.fromJson(Map<String, dynamic> json) {
+    return NewsSignal(
+      title: json['title']?.toString() ?? '',
+      source: json['source']?.toString() ?? '',
+      publishedAt: json['publishedAt']?.toString() ?? '',
+      url: json['url']?.toString() ?? '',
+      credibility: json['credibility']?.toString() ?? '',
+      targetCode: json['targetCode']?.toString() ?? '',
+      targetName: json['targetName']?.toString() ?? '',
+      summary: json['summary']?.toString() ?? '',
+    );
   }
 }
 
@@ -4643,6 +5221,121 @@ class SectorSnapshot {
       'quoteTime': quoteTime,
       'sourceUrl': sourceUrl,
     };
+  }
+
+  factory SectorSnapshot.fromJson(Map<String, dynamic> json) {
+    return SectorSnapshot(
+      code: json['code']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      changePct: tryParseNum(json['changePct']),
+      changeAmount: tryParseNum(json['changeAmount']),
+      turnoverAmountYuan: tryParseNum(json['turnoverAmountYuan']),
+      mainNetInflowYuan: tryParseNum(json['mainNetInflowYuan']),
+      upCount: tryParseInt(json['upCount']),
+      downCount: tryParseInt(json['downCount']),
+      leadingStockName: json['leadingStockName']?.toString(),
+      leadingStockCode: json['leadingStockCode']?.toString(),
+      leadingStockMarket: tryParseInt(json['leadingStockMarket']),
+      leadingStockChangePct: tryParseNum(json['leadingStockChangePct']),
+      amplitudePct: tryParseNum(json['amplitudePct']),
+      quoteTime: json['quoteTime']?.toString(),
+    );
+  }
+}
+
+class StockMarketCache {
+  const StockMarketCache({
+    required this.updatedAtIso,
+    this.sectorSnapshot,
+    this.quotes = const <StockQuote>[],
+    this.signals = const <NewsSignal>[],
+    this.holdingFocusStocks = const <RepresentativeStock>[],
+    this.sectorLeaderStocks = const <RepresentativeStock>[],
+    this.stockSelectionSummary = '',
+  });
+
+  final String updatedAtIso;
+  final SectorSnapshot? sectorSnapshot;
+  final List<StockQuote> quotes;
+  final List<NewsSignal> signals;
+  final List<RepresentativeStock> holdingFocusStocks;
+  final List<RepresentativeStock> sectorLeaderStocks;
+  final String stockSelectionSummary;
+
+  DateTime? get updatedAt => DateTime.tryParse(updatedAtIso);
+
+  bool get hasData =>
+      sectorSnapshot != null ||
+      quotes.isNotEmpty ||
+      signals.isNotEmpty ||
+      holdingFocusStocks.isNotEmpty ||
+      sectorLeaderStocks.isNotEmpty ||
+      stockSelectionSummary.trim().isNotEmpty;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'updatedAtIso': updatedAtIso,
+      'sectorSnapshot': sectorSnapshot?.toJson(),
+      'quotes': quotes.map((quote) => quote.toJson()).toList(),
+      'signals': signals.map((signal) => signal.toJson()).toList(),
+      'holdingFocusStocks': holdingFocusStocks
+          .map((stock) => stock.toJson())
+          .toList(),
+      'sectorLeaderStocks': sectorLeaderStocks
+          .map((stock) => stock.toJson())
+          .toList(),
+      'stockSelectionSummary': stockSelectionSummary,
+    };
+  }
+
+  factory StockMarketCache.fromJson(Map<String, dynamic> json) {
+    return StockMarketCache(
+      updatedAtIso: json['updatedAtIso']?.toString() ?? '',
+      sectorSnapshot: json['sectorSnapshot'] is Map
+          ? SectorSnapshot.fromJson(
+              Map<String, dynamic>.from(json['sectorSnapshot'] as Map),
+            )
+          : null,
+      quotes: (json['quotes'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map((entry) => StockQuote.fromJson(Map<String, dynamic>.from(entry)))
+          .where((quote) => quote.code.trim().isNotEmpty)
+          .toList(),
+      signals: (json['signals'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map((entry) => NewsSignal.fromJson(Map<String, dynamic>.from(entry)))
+          .where((signal) => signal.title.trim().isNotEmpty)
+          .toList(),
+      holdingFocusStocks:
+          (json['holdingFocusStocks'] as List<dynamic>? ?? <dynamic>[])
+              .whereType<Map>()
+              .map(
+                (entry) => RepresentativeStock.fromJson(
+                  Map<String, dynamic>.from(entry),
+                ),
+              )
+              .where((stock) => stock.code.trim().isNotEmpty)
+              .toList(),
+      sectorLeaderStocks:
+          (json['sectorLeaderStocks'] as List<dynamic>? ?? <dynamic>[])
+              .whereType<Map>()
+              .map(
+                (entry) => RepresentativeStock.fromJson(
+                  Map<String, dynamic>.from(entry),
+                ),
+              )
+              .where((stock) => stock.code.trim().isNotEmpty)
+              .toList(),
+      stockSelectionSummary: json['stockSelectionSummary']?.toString() ?? '',
+    );
+  }
+
+  String encode() {
+    return jsonEncode(toJson());
+  }
+
+  factory StockMarketCache.decode(String value) {
+    return StockMarketCache.fromJson(jsonDecode(value) as Map<String, dynamic>);
   }
 }
 
@@ -5418,7 +6111,7 @@ class ActionDecision {
     };
     final trigger = switch (sentiment) {
       BriefSentiment.bullish => '若代表股继续放量走强且公告/新闻证据延续，可确认偏多。',
-      BriefSentiment.neutral => '若持仓代表股与板块龙头重新共振，再考虑提高动作级别。',
+      BriefSentiment.neutral => '若持仓代表股与今日板块龙头重新共振，再考虑提高动作级别。',
       BriefSentiment.cautious => '若资金流出扩大或重仓代表股继续承压，应继续降低进攻性。',
     };
     return ActionDecision(

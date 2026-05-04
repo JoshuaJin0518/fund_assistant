@@ -568,13 +568,13 @@ class MainlineSignalService {
         ? '弱同步'
         : '未确认';
     final holdingSyncSummary = overlapCount > 0
-        ? '持仓代表股与板块龙头重合 $overlapCount 只，$holdingSyncLabel。'
+        ? '持仓代表股与今日板块龙头重合 $overlapCount 只，$holdingSyncLabel。'
         : holdingCount > 0 && leaderCount > 0
-        ? '持仓代表股与板块龙头暂未明显重合。'
-        : '持仓代表股或板块龙头数据不足。';
+        ? '持仓代表股与今日板块龙头暂未明显重合。'
+        : '持仓代表股或今日板块龙头数据不足。';
     final sectorLine = sector == null
         ? '板块行情暂未刷新'
-        : '${sector.name}${_signedNumber(sector.changePct)}%，龙头${sector.leadingStockName?.trim().isNotEmpty == true ? sector.leadingStockName!.trim() : '未确认'}${_signedNumber(sector.leadingStockChangePct)}%。';
+        : '${sector.name}${_signedNumber(sector.changePct)}%，今日板块龙头${sector.leadingStockName?.trim().isNotEmpty == true ? sector.leadingStockName!.trim() : '未确认'}${_signedNumber(sector.leadingStockChangePct)}%。';
     final trendLine = switch (marketState) {
       MainlineMarketState.highPositionStrong => '净值处在高位，趋势和市场语境仍偏强。',
       MainlineMarketState.trueOverheated => '净值处在高位，趋势或市场语境已经降温。',
@@ -956,8 +956,8 @@ class MainlineSignalService {
     final leftSide = _runBacktest(
       history,
       thresholds: thresholds,
-      strategyName: '左侧 · 低估埋伏',
-      stance: '深跌低位分批试水',
+      strategyName: '左侧 · 超跌修复',
+      stance: '低位急跌后的修复试错',
       entryCondition: (state) =>
           state.oversoldSignal &&
           (state.percentile250 ?? 100) < thresholds.safePercentile,

@@ -79,7 +79,12 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
               if (!mounted || widget.controller.trackedFunds.isEmpty) {
                 return;
               }
-              unawaited(widget.controller.refreshTrackedFunds(silent: true));
+              final hasSnapshots = widget.controller.fundSnapshots.isNotEmpty;
+              unawaited(
+                hasSnapshots
+                    ? widget.controller.refreshFundRealtime(silent: true)
+                    : widget.controller.refreshTrackedFunds(silent: true),
+              );
             })
             .catchError((Object error, StackTrace stackTrace) {
               FlutterError.reportError(
@@ -489,7 +494,12 @@ class _HomeShellState extends State<HomeShell> {
       unawaited(widget.controller.refreshStockMarketData(silent: true));
     }
     if (_index == 2 && widget.controller.trackedFunds.isNotEmpty) {
-      unawaited(widget.controller.refreshTrackedFunds(silent: true));
+      final hasSnapshots = widget.controller.fundSnapshots.isNotEmpty;
+      unawaited(
+        hasSnapshots
+            ? widget.controller.refreshFundRealtime(silent: true)
+            : widget.controller.refreshTrackedFunds(silent: true),
+      );
     }
   }
 }

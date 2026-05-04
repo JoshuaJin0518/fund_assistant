@@ -2493,19 +2493,19 @@ class _EtfFlowPage extends StatelessWidget {
         else ...<Widget>[
           const _SectionLabel('题材资金流向矩阵'),
           _EtfTrendMatrixPanel(
-            summary: summary,
+            signalsByCell: _EtfTopicMatrixCells.fromSummary(summary),
             selectedTopicKey: selectedTopic?.key,
             onTopicSelected: onTopicSelected,
           ),
           const SizedBox(height: 18),
           const _SectionLabel('题材气泡图'),
           _EtfTopicBubblePanel(
-            signals: summary.topicSignals,
+            signals: summary.matrixTopicSignals(),
             selectedTopicKey: selectedTopic?.key,
             onTopicSelected: onTopicSelected,
           ),
           const SizedBox(height: 18),
-          const _SectionLabel('热门40数据对照'),
+          const _SectionLabel('ETF映射方向数据对照'),
           _EtfTopicDataPanel(
             signals: summary.topicSignals,
             selectedTopicKey: selectedTopic?.key,
@@ -2527,7 +2527,7 @@ EtfTopicSignal? _resolveSelectedEtfTopic(
   EtfFlowSnapshotSummary? summary,
   String? selectedTopicKey,
 ) {
-  final signals = summary?.topicSignals ?? const <EtfTopicSignal>[];
+  final signals = summary?.matrixTopicSignals() ?? const <EtfTopicSignal>[];
   if (signals.isEmpty) {
     return null;
   }
@@ -2547,8 +2547,9 @@ EtfTopicSignal? _resolveSelectedEtfTopic(
           )
           .toList()
         ..sort(
-          (left, right) =>
-              right.mainNetFlowYuan.compareTo(left.mainNetFlowYuan),
+          (left, right) => _topicEtfFirstSortValue(
+            right,
+          ).compareTo(_topicEtfFirstSortValue(left)),
         );
   final matrixSignals = signals
       .where(
@@ -2577,6 +2578,8 @@ class _EtfFlowHeader extends StatelessWidget {
     final summary = controller.etfFlowSummary;
     final status = controller.isRefreshingEtfFlow
         ? 'ETF资金矩阵 · 正在刷新'
+        : controller.isEnhancingEtfFlow
+        ? 'ETF资金矩阵 · 后台增强'
         : summary == null
         ? 'ETF资金矩阵 · 待刷新'
         : 'ETF资金矩阵 · ${formatCnDateTime(summary.updatedAt.toLocal())}';
@@ -2587,6 +2590,8 @@ class _EtfFlowHeader extends StatelessWidget {
           Icon(
             controller.isRefreshingEtfFlow
                 ? Icons.sync_rounded
+                : controller.isEnhancingEtfFlow
+                ? Icons.auto_awesome_rounded
                 : Icons.bubble_chart_rounded,
             color: palette.accentStrong,
           ),
@@ -2604,7 +2609,9 @@ class _EtfFlowHeader extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  summary == null
+                  controller.isEnhancingEtfFlow
+                      ? '正在补齐主题标签、热度和份额历史，完成后展示完整矩阵'
+                      : summary == null
                       ? '东方财富行业/概念板块资金 · ETF代表产品'
                       : _etfSourceStatusHeadline(summary),
                   maxLines: 2,
@@ -2624,7 +2631,8 @@ class _EtfFlowHeader extends StatelessWidget {
           const SizedBox(width: 8),
           OutlinedButton.icon(
             onPressed: controller.isRefreshingEtfFlow ? null : onRefresh,
-            icon: controller.isRefreshingEtfFlow
+            icon:
+                controller.isRefreshingEtfFlow || controller.isEnhancingEtfFlow
                 ? const SizedBox(
                     width: 16,
                     height: 16,
@@ -3233,12 +3241,12 @@ const double _etfMatrixMinWidth =
 
 class _EtfTrendMatrixPanel extends StatelessWidget {
   const _EtfTrendMatrixPanel({
-    required this.summary,
+    required this.signalsByCell,
     required this.selectedTopicKey,
     required this.onTopicSelected,
   });
 
-  final EtfFlowSnapshotSummary summary;
+  final _EtfTopicMatrixCells signalsByCell;
   final String? selectedTopicKey;
   final ValueChanged<EtfTopicSignal> onTopicSelected;
 
@@ -3248,27 +3256,29 @@ class _EtfTrendMatrixPanel extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final width = math.max(constraints.maxWidth, _etfMatrixMinWidth);
-          return SingleChildScrollView(
-            key: const ValueKey('etfTopicMatrixScroll'),
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: width,
-              child: Column(
-                children: <Widget>[
-                  const _EtfTrendMatrixHeader(),
-                  const SizedBox(height: _etfMatrixGap),
-                  ...etfThemeFlowRowOrder.map((row) {
-                    return Padding(
-                      padding: const EdgeInsets.only(top: _etfMatrixGap),
-                      child: _EtfTrendMatrixRow(
-                        summary: summary,
-                        row: row,
-                        selectedTopicKey: selectedTopicKey,
-                        onTopicSelected: onTopicSelected,
-                      ),
-                    );
-                  }),
-                ],
+          return RepaintBoundary(
+            child: SingleChildScrollView(
+              key: const ValueKey('etfTopicMatrixScroll'),
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: width,
+                child: Column(
+                  children: <Widget>[
+                    const _EtfTrendMatrixHeader(),
+                    const SizedBox(height: _etfMatrixGap),
+                    ...etfThemeFlowRowOrder.map((row) {
+                      return Padding(
+                        padding: const EdgeInsets.only(top: _etfMatrixGap),
+                        child: _EtfTrendMatrixRow(
+                          signalsByCell: signalsByCell,
+                          row: row,
+                          selectedTopicKey: selectedTopicKey,
+                          onTopicSelected: onTopicSelected,
+                        ),
+                      );
+                    }),
+                  ],
+                ),
               ),
             ),
           );
@@ -3331,13 +3341,13 @@ class _EtfTrendMatrixHeader extends StatelessWidget {
 
 class _EtfTrendMatrixRow extends StatelessWidget {
   const _EtfTrendMatrixRow({
-    required this.summary,
+    required this.signalsByCell,
     required this.row,
     required this.selectedTopicKey,
     required this.onTopicSelected,
   });
 
-  final EtfFlowSnapshotSummary summary;
+  final _EtfTopicMatrixCells signalsByCell;
   final EtfThemeFlowRow row;
   final String? selectedTopicKey;
   final ValueChanged<EtfTopicSignal> onTopicSelected;
@@ -3356,7 +3366,7 @@ class _EtfTrendMatrixRow extends StatelessWidget {
                 column: column,
                 row: row,
                 selectedTopicKey: selectedTopicKey,
-                signals: summary.topicSignalsForCell(row, column),
+                signals: signalsByCell.forCell(row, column),
                 onTopicSelected: onTopicSelected,
               ),
             );
@@ -3528,6 +3538,32 @@ class _EtfTrendMatrixCell extends StatelessWidget {
   }
 }
 
+class _EtfTopicMatrixCells {
+  _EtfTopicMatrixCells._(this._signals);
+
+  factory _EtfTopicMatrixCells.fromSummary(EtfFlowSnapshotSummary summary) {
+    final signals = <String, List<EtfTopicSignal>>{};
+    for (final signal in summary.matrixTopicSignals()) {
+      final key = _key(signal.rowBucket, signal.styleColumn);
+      signals.putIfAbsent(key, () => <EtfTopicSignal>[]).add(signal);
+    }
+    return _EtfTopicMatrixCells._(signals);
+  }
+
+  final Map<String, List<EtfTopicSignal>> _signals;
+
+  List<EtfTopicSignal> forCell(
+    EtfThemeFlowRow row,
+    EtfTopicStyleColumn column,
+  ) {
+    return _signals[_key(row, column)] ?? const <EtfTopicSignal>[];
+  }
+
+  static String _key(EtfThemeFlowRow row, EtfTopicStyleColumn column) {
+    return '${etfThemeFlowRowId(row)}:${etfTopicStyleColumnId(column)}';
+  }
+}
+
 Color _etfTrendRowColor(EtfThemeFlowRow row) {
   switch (row) {
     case EtfThemeFlowRow.inflow:
@@ -3572,6 +3608,18 @@ int _topicFlowSortOrder(EtfThemeFlowRow row) {
   }
 }
 
+double _topicEtfFirstSortValue(EtfTopicSignal signal) {
+  final shareValue = signal.shareChangeValueYuan5d;
+  if (shareValue != null && shareValue != 0) {
+    return shareValue.abs();
+  }
+  final sharePct = signal.shareChangePct5d;
+  if (sharePct != null && sharePct != 0) {
+    return sharePct.abs() * math.max(signal.turnoverAmountYuan, 1);
+  }
+  return signal.turnoverAmountYuan + signal.mainNetFlowYuan.abs() * 0.25;
+}
+
 class _EtfTopicBubblePanel extends StatelessWidget {
   const _EtfTopicBubblePanel({
     required this.signals,
@@ -3600,13 +3648,15 @@ class _EtfTopicBubblePanel extends StatelessWidget {
           return SingleChildScrollView(
             key: const ValueKey('etfTopicBubbleScroll'),
             scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: width,
-              height: 430,
-              child: _EtfTopicBubbleChart(
-                signals: visibleSignals,
-                selectedTopicKey: selectedTopicKey,
-                onTopicSelected: onTopicSelected,
+            child: RepaintBoundary(
+              child: SizedBox(
+                width: width,
+                height: 430,
+                child: _EtfTopicBubbleChart(
+                  signals: visibleSignals,
+                  selectedTopicKey: selectedTopicKey,
+                  onTopicSelected: onTopicSelected,
+                ),
               ),
             ),
           );
@@ -3630,7 +3680,7 @@ class _EtfTopicDataPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = _paletteOf(context);
-    final rows = List<EtfTopicSignal>.from(signals)
+    final rows = _dedupeTopicRowsForDisplay(signals)
       ..sort((left, right) {
         final bucketCompare = _topicFlowSortOrder(
           left.rowBucket,
@@ -3638,7 +3688,9 @@ class _EtfTopicDataPanel extends StatelessWidget {
         if (bucketCompare != 0) {
           return bucketCompare;
         }
-        return right.mainNetFlowYuan.compareTo(left.mainNetFlowYuan);
+        return _topicEtfFirstSortValue(
+          right,
+        ).compareTo(_topicEtfFirstSortValue(left));
       });
     return _AppPanel(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
@@ -3649,7 +3701,7 @@ class _EtfTopicDataPanel extends StatelessWidget {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  '展示 ${rows.length} 个热门/强势行业概念；近5日=最近6个有效交易日代表ETF份额变化，矩阵仅纳入份额完整的题材',
+                  '展示 ${rows.length} 个已去重题材方向；每组代表ETF只保留一个最强解释标签',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: palette.textTertiary,
                     fontWeight: FontWeight.w700,
@@ -3657,7 +3709,7 @@ class _EtfTopicDataPanel extends StatelessWidget {
                 ),
               ),
               _Badge(
-                text: '原始接口口径',
+                text: 'ETF优先口径',
                 background: palette.accent.withValues(alpha: 0.12),
                 foreground: palette.accentStrong,
               ),
@@ -3695,6 +3747,59 @@ class _EtfTopicDataPanel extends StatelessWidget {
   }
 }
 
+List<EtfTopicSignal> _dedupeTopicRowsForDisplay(List<EtfTopicSignal> signals) {
+  final ranked = signals.where(_isDisplayableTopicDataSignal).toList()
+    ..sort((left, right) => right.score.compareTo(left.score));
+  final result = <EtfTopicSignal>[];
+  final seenNames = <String>{};
+  final seenEtfSets = <String>{};
+  for (final signal in ranked) {
+    final nameKey = _topicDisplayDedupeNameKey(signal.displayName);
+    final etfSetKey = _topicDisplayDedupeEtfSetKey(signal);
+    if (nameKey.isNotEmpty && !seenNames.add(nameKey)) {
+      continue;
+    }
+    if (etfSetKey.isNotEmpty && !seenEtfSets.add(etfSetKey)) {
+      continue;
+    }
+    result.add(signal);
+  }
+  return result;
+}
+
+bool _isDisplayableTopicDataSignal(EtfTopicSignal signal) {
+  return signal.coverageStatus !=
+          EtfTopicCoverageStatus.missingRepresentativeEtf &&
+      signal.displayName.trim().isNotEmpty &&
+      signal.boardCode.trim().isNotEmpty &&
+      (signal.shareChangePct5d != null ||
+          signal.shareChangeValueYuan5d != null ||
+          signal.turnoverAmountYuan > 0 ||
+          signal.mainNetFlowYuan != 0 ||
+          signal.valuationPositionPct != null ||
+          signal.return1yPct != null ||
+          signal.oneYearReturnPct != null ||
+          signal.representativeEtfs.isNotEmpty);
+}
+
+String _topicDisplayDedupeNameKey(String value) {
+  return value
+      .toUpperCase()
+      .replaceAll(RegExp(r'ETF|Ⅱ|II|概念|板块|指数|中证|国证|上证|深证'), '')
+      .replaceAll(RegExp(r'[^0-9A-Z\u4e00-\u9fa5]+'), '')
+      .trim();
+}
+
+String _topicDisplayDedupeEtfSetKey(EtfTopicSignal signal) {
+  final codes =
+      signal.representativeEtfs
+          .map((item) => item.code.trim())
+          .where((code) => code.isNotEmpty)
+          .toList()
+        ..sort();
+  return codes.isEmpty ? '' : codes.first;
+}
+
 class _EtfTopicDataHeader extends StatelessWidget {
   const _EtfTopicDataHeader();
 
@@ -3722,7 +3827,7 @@ class _EtfTopicDataHeader extends StatelessWidget {
           _topicDataCell(context, '估值位置', color: palette.textTertiary),
           _topicDataCell(context, '流向', color: palette.textTertiary),
           _topicDataCell(context, '分类', color: palette.textTertiary),
-          _topicDataCell(context, '入矩阵状态', color: palette.textTertiary),
+          _topicDataCell(context, 'ETF份额状态', color: palette.textTertiary),
         ],
       ),
     );
@@ -3743,7 +3848,7 @@ class _EtfTopicDataRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = _paletteOf(context);
-    final flowColor = _changeColorFor(context, signal.mainNetFlowYuan);
+    final flowColor = _topicFlowDisplayColor(context, signal);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(6),
@@ -3968,7 +4073,7 @@ class _EtfTopicBubblePainter extends CustomPainter {
     for (final signal in sorted) {
       final point = range.offsetFor(signal, chart);
       final radius = range.radiusFor(signal);
-      final positive = signal.mainNetFlowYuan >= 0;
+      final positive = _topicBubbleFlowValue(signal) >= 0;
       final selected = signal.key == selectedTopicKey;
       final color = positive
           ? const Color(0xFFFF4A45)
@@ -4179,7 +4284,20 @@ double _topicBubbleXValue(EtfTopicSignal signal) {
 }
 
 double _topicBubbleSizeValue(EtfTopicSignal signal) {
-  return (signal.recent60ReturnPct?.abs() ?? 0).clamp(1.0, 160.0).toDouble();
+  final recent = signal.recent60ReturnPct?.abs();
+  final year = signal.return1yPct?.abs() ?? signal.oneYearReturnPct?.abs();
+  return (recent ?? year ?? signal.changePct?.abs() ?? 1)
+      .clamp(1.0, 120.0)
+      .toDouble();
+}
+
+double _topicBubbleFlowValue(EtfTopicSignal signal) {
+  return signal.shareChangePct5d ?? signal.mainNetFlowYuan;
+}
+
+Color _topicFlowDisplayColor(BuildContext context, EtfTopicSignal signal) {
+  final value = signal.shareChangePct5d ?? signal.mainNetFlowYuan;
+  return _changeColorFor(context, value);
 }
 
 class _EtfTopicDetailPanel extends StatelessWidget {
@@ -4201,7 +4319,7 @@ class _EtfTopicDetailPanel extends StatelessWidget {
         child: Text('暂无题材资金数据。', style: TextStyle(color: palette.textTertiary)),
       );
     }
-    final flowColor = _changeColorFor(context, current.mainNetFlowYuan);
+    final flowColor = _topicFlowDisplayColor(context, current);
     final etfNames = current.representativeEtfs
         .take(4)
         .map((item) => '${item.name}(${item.code})')
@@ -4267,7 +4385,7 @@ class _EtfTopicDetailPanel extends StatelessWidget {
                 ),
               ),
               _MetricChip(
-                label: '入矩阵状态',
+                label: 'ETF份额状态',
                 value: etfTopicCoverageStatusLabel(current.coverageStatus),
               ),
             ],
@@ -4292,7 +4410,7 @@ class _EtfTopicDetailPanel extends StatelessWidget {
           ],
           const SizedBox(height: 6),
           Text(
-            '近5日份额% = 代表ETF当前份额相对5个交易日前份额的变化；近5日金额 = 份额变化 × 代表ETF最新价。多只代表ETF按成交额加权，最多取3只。',
+            '矩阵先按代表ETF近5日份额净申赎和成交强度排序，再映射行业概念作解释。',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: palette.textTertiary,
               height: 1.45,
@@ -4867,57 +4985,74 @@ class _MainlineControlBar extends StatelessWidget {
         break;
       }
     }
+    Widget buildFundSelect() {
+      return _GlassSelect<String>(
+        selectedValue: selectedCode ?? '',
+        menuWidth: 280,
+        menuKey: const ValueKey('mainlineFundSelectorMenu'),
+        items: controller.trackedFunds
+            .map(
+              (fund) => _GlassSelectionItem<String>(
+                value: fund.code,
+                label: '${fund.name} · ${fund.code}',
+              ),
+            )
+            .toList(),
+        onSelected: controller.selectMainlineFund,
+        triggerBuilder: (context, selectedItem, menuOpen, toggleMenu) {
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: toggleMenu,
+            child: _MetaPill(
+              icon: menuOpen
+                  ? Icons.keyboard_arrow_up_rounded
+                  : Icons.route_rounded,
+              text: selectedFund == null
+                  ? '选择主线基金'
+                  : '${selectedFund.name} · ${selectedFund.code}',
+              foreground: palette.textSecondary,
+              background: palette.surfaceAlt,
+            ),
+          );
+        },
+      );
+    }
+
+    final refreshButton = _RoundActionButton(
+      icon: controller.isRefreshingMainline
+          ? const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.refresh_rounded),
+      onTap: controller.isRefreshingMainline
+          ? null
+          : controller.refreshMainlineFund,
+      size: 44,
+    );
     return _AppPanel(
       padding: const EdgeInsets.all(12),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: _GlassSelect<String>(
-              selectedValue: selectedCode ?? '',
-              menuWidth: 280,
-              menuKey: const ValueKey('mainlineFundSelectorMenu'),
-              items: controller.trackedFunds
-                  .map(
-                    (fund) => _GlassSelectionItem<String>(
-                      value: fund.code,
-                      label: '${fund.name} · ${fund.code}',
-                    ),
-                  )
-                  .toList(),
-              onSelected: controller.selectMainlineFund,
-              triggerBuilder: (context, selectedItem, menuOpen, toggleMenu) {
-                return GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: toggleMenu,
-                  child: _MetaPill(
-                    icon: menuOpen
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.route_rounded,
-                    text: selectedFund == null
-                        ? '选择主线基金'
-                        : '${selectedFund.name} · ${selectedFund.code}',
-                    foreground: palette.textSecondary,
-                    background: palette.surfaceAlt,
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(width: 8),
-          _RoundActionButton(
-            icon: controller.isRefreshingMainline
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.refresh_rounded),
-            onTap: controller.isRefreshingMainline
-                ? null
-                : controller.refreshMainlineFund,
-            size: 44,
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 640;
+          if (compact) {
+            return Row(
+              children: <Widget>[
+                Expanded(child: buildFundSelect()),
+                const SizedBox(width: 8),
+                refreshButton,
+              ],
+            );
+          }
+          return Row(
+            children: <Widget>[
+              Expanded(child: buildFundSelect()),
+              const SizedBox(width: 8),
+              refreshButton,
+            ],
+          );
+        },
       ),
     );
   }
@@ -4987,8 +5122,14 @@ class _MainlineFundPage extends StatelessWidget {
         .toList();
     final trades = snapshot.trades.map(_mainlineTradeFromRecord).toList();
     final candidates = controller.mainlineCandidates
-        .map(_mainlineCandidateFromModel)
+        .map(
+          (candidate) => _mainlineCandidateFromModel(
+            candidate,
+            swarmAnalysis: controller.mainlineSwarmAnalyses[candidate.code],
+          ),
+        )
         .toList();
+    final swarmAnalysis = controller.mainlineSwarmAnalysis;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -5007,6 +5148,19 @@ class _MainlineFundPage extends StatelessWidget {
             text: controller.mainlineError!,
           ),
         ],
+        if (swarmAnalysis != null) ...<Widget>[
+          const SizedBox(height: 18),
+          const _SectionLabel('多因子蜂群分析'),
+          _MainlineSwarmAnalysisPanel(
+            controller: controller,
+            analysis: swarmAnalysis,
+            isGenerating: controller.isGeneratingMainlineSwarm,
+            error: controller.mainlineSwarmError,
+            onRefresh: controller.apiSettings.isReady
+                ? controller.refreshMainlineSwarmAnalysis
+                : null,
+          ),
+        ],
         if (snapshot.capability != MainlineDataCapability.full) ...<Widget>[
           const SizedBox(height: 18),
           _InlineMessage(
@@ -5020,32 +5174,34 @@ class _MainlineFundPage extends StatelessWidget {
         if (signals.isNotEmpty) ...<Widget>[
           const SizedBox(height: 18),
           const _SectionLabel('信号雷达'),
-          _MainlineSignalGrid(signals: signals),
-          const SizedBox(height: 10),
-          const _MainlineCollapsibleHelpPanel(
-            title: '信号解释',
-            children: <_MainlineHelpItem>[
-              _MainlineHelpItem('主线基因', '看这只基金自身趋势是不是够顺，不代表全市场排名。'),
-              _MainlineHelpItem('价格信号', '看当前位置是偏便宜、偏正常，还是已经偏热。'),
-              _MainlineHelpItem('动量信号', '看最近 20/60 个净值点有没有持续变强。'),
-              _MainlineHelpItem('波动信号', '看最近震荡大不大，波动越大越容易拿不住。'),
-              _MainlineHelpItem('技术信号', '看短期均线和中期均线的位置关系，辅助判断趋势。'),
-            ],
+          _MainlineSignalGrid(
+            signals: signals,
+            help: const _MainlineInlineHelpSection(
+              title: '信号解释',
+              children: <_MainlineHelpItem>[
+                _MainlineHelpItem('主线基因', '看这只基金自身趋势是不是够顺，不代表全市场排名。'),
+                _MainlineHelpItem('价格信号', '看当前位置是偏便宜、偏正常，还是已经偏热。'),
+                _MainlineHelpItem('动量信号', '看最近 20/60 个净值点有没有持续变强。'),
+                _MainlineHelpItem('波动信号', '看最近震荡大不大，波动越大越容易拿不住。'),
+                _MainlineHelpItem('技术信号', '看短期均线和中期均线的位置关系，辅助判断趋势。'),
+              ],
+            ),
           ),
         ],
         const SizedBox(height: 18),
         const _SectionLabel('净值与主线因子'),
-        _MainlineTrendPanel(snapshot: snapshot),
-        const SizedBox(height: 10),
-        const _MainlineCollapsibleHelpPanel(
-          title: '参数解释',
-          children: <_MainlineHelpItem>[
-            _MainlineHelpItem('基金净值', '可以理解成基金价格，线往上就是净值变高。'),
-            _MainlineHelpItem('主线因子', '规则算出来的趋势强弱，越高代表越像在走主线。'),
-            _MainlineHelpItem('分位', '看现在净值在近 250 个点里算高还是低。'),
-            _MainlineHelpItem('MA20 / MA60', '短期平均线和中期平均线，用来观察趋势有没有走弱。'),
-            _MainlineHelpItem('回撤', '从阶段高点跌下来多少，数字越大说明前面跌得越狠。'),
-          ],
+        _MainlineTrendPanel(
+          snapshot: snapshot,
+          help: const _MainlineInlineHelpSection(
+            title: '参数解释',
+            children: <_MainlineHelpItem>[
+              _MainlineHelpItem('基金净值', '可以理解成基金价格，线往上就是净值变高。'),
+              _MainlineHelpItem('主线因子', '规则算出来的趋势强弱，越高代表越像在走主线。'),
+              _MainlineHelpItem('分位', '看现在净值在近 250 个点里算高还是低。'),
+              _MainlineHelpItem('MA20 / MA60', '短期平均线和中期平均线，用来观察趋势有没有走弱。'),
+              _MainlineHelpItem('回撤', '从阶段高点跌下来多少，数字越大说明前面跌得越狠。'),
+            ],
+          ),
         ),
         const SizedBox(height: 18),
         const _SectionLabel('策略表现'),
@@ -5341,28 +5497,50 @@ class _MainlineMetricTile extends StatelessWidget {
 }
 
 class _MainlineSignalGrid extends StatelessWidget {
-  const _MainlineSignalGrid({required this.signals});
+  const _MainlineSignalGrid({required this.signals, required this.help});
 
   final List<_MainlineSignal> signals;
+  final _MainlineInlineHelpSection help;
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 780
-            ? 5
-            : constraints.maxWidth >= 560
-            ? 3
-            : 2;
-        final width = (constraints.maxWidth - (columns - 1) * 8) / columns;
-        return Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: signals.map((signal) {
-            return SizedBox(width: width, child: _MainlineSignalCard(signal));
-          }).toList(),
-        );
-      },
+    final palette = _paletteOf(context);
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: palette.border.withValues(alpha: 0.55)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: <Widget>[
+          for (var index = 0; index < signals.length; index += 1) ...<Widget>[
+            if (index > 0)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Divider(
+                  height: 1,
+                  thickness: 1,
+                  color: palette.divider.withValues(alpha: 0.9),
+                ),
+              ),
+            _MainlineSignalCard(signals[index]),
+          ],
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Divider(
+              height: 1,
+              thickness: 1,
+              color: palette.divider.withValues(alpha: 0.9),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
+            child: help,
+          ),
+        ],
+      ),
     );
   }
 }
@@ -5375,58 +5553,73 @@ class _MainlineSignalCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = _paletteOf(context);
-    final color = _mainlineToneColor(context, signal.tone);
-    return _AppPanel(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final color = _mainlineSignalColor(context, signal);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+      child: Row(
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
-                  shape: BoxShape.circle,
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(signal.icon, color: color, size: 18),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  signal.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: palette.textPrimary,
+                    fontSize: 14.5,
+                    height: 1.2,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
-                child: Icon(signal.icon, color: color, size: 17),
+                const SizedBox(height: 4),
+                Text(
+                  signal.caption,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: palette.textSecondary,
+                    fontSize: 13,
+                    height: 1.24,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 104),
+            child: Text(
+              signal.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.right,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: color,
+                fontSize: 14.5,
+                height: 1.12,
+                fontWeight: FontWeight.w800,
               ),
-              const Spacer(),
-              Container(
-                width: 9,
-                height: 9,
-                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            signal.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: palette.textTertiary,
-              fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            signal.title,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              color: color,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            signal.caption,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: palette.textSecondary,
-              height: 1.35,
-            ),
+          const SizedBox(width: 7),
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
         ],
       ),
@@ -5434,8 +5627,778 @@ class _MainlineSignalCard extends StatelessWidget {
   }
 }
 
-class _MainlineCollapsibleHelpPanel extends StatefulWidget {
-  const _MainlineCollapsibleHelpPanel({
+class _MainlineSwarmAnalysisPanel extends StatelessWidget {
+  const _MainlineSwarmAnalysisPanel({
+    required this.controller,
+    required this.analysis,
+    required this.isGenerating,
+    required this.error,
+    required this.onRefresh,
+  });
+
+  final AppController controller;
+  final MainlineSwarmAnalysis analysis;
+  final bool isGenerating;
+  final String? error;
+  final VoidCallback? onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final tone = _mainlineToneForConclusion(analysis.conclusion);
+    final toneColor = _mainlineToneColor(context, tone);
+    return _AppPanel(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: toneColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(Icons.hive_rounded, color: toneColor),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          '蜂群结论：${analysis.conclusion}',
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(
+                                color: toneColor,
+                                fontWeight: FontWeight.w900,
+                              ),
+                        ),
+                        _Badge(
+                          text: mainlineSwarmModeLabel(analysis.mode),
+                          background: palette.surfaceAlt,
+                          foreground: palette.textSecondary,
+                        ),
+                        _Badge(
+                          text:
+                              '置信 ${(analysis.confidence * 100).toStringAsFixed(0)}%',
+                          background: palette.selectedSurface,
+                          foreground: palette.accentStrong,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      analysis.actionBias,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: palette.textSecondary,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (onRefresh != null) ...<Widget>[
+                const SizedBox(width: 8),
+                _RoundActionButton(
+                  icon: isGenerating
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.auto_awesome_rounded),
+                  onTap: isGenerating ? null : onRefresh,
+                  size: 42,
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          _MainlineSwarmModePanel(controller: controller),
+          const SizedBox(height: 14),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final compact = constraints.maxWidth < 720;
+              final radar = _MainlineSwarmRadarChart(analysis: analysis);
+              final card = _MainlineSwarmActionCard(analysis: analysis);
+              if (compact) {
+                return Column(
+                  children: <Widget>[radar, const SizedBox(height: 12), card],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  SizedBox(width: 280, child: radar),
+                  const SizedBox(width: 14),
+                  Expanded(child: card),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 14),
+          if (analysis.deepAnalysis.isNotEmpty) ...<Widget>[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: palette.surfaceAlt,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: palette.border.withValues(alpha: 0.45),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    '深度分析',
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: palette.accentStrong,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    analysis.deepAnalysis,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: palette.textSecondary,
+                      height: 1.55,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
+          if (analysis.factorInteraction.isNotEmpty) ...<Widget>[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: palette.surfaceAlt,
+                borderRadius: BorderRadius.circular(8),
+                border: Border(
+                  left: BorderSide(color: palette.accentStrong, width: 4),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    '因子交互分析',
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: palette.accentStrong,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    analysis.factorInteraction,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: palette.textSecondary,
+                      height: 1.55,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
+          _MainlineSwarmFactorSummary(analysis: analysis),
+          if (analysis.votes.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 14),
+            _MainlineSwarmVoteSummary(votes: analysis.votes),
+          ],
+          if (error != null) ...<Widget>[
+            const SizedBox(height: 12),
+            _InlineMessage(
+              color: palette.warningBg,
+              icon: Icons.info_outline_rounded,
+              foregroundColor: palette.warningText,
+              text: error!,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MainlineSwarmModePanel extends StatelessWidget {
+  const _MainlineSwarmModePanel({required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final selectedMode = controller.mainlineSwarmMode;
+    final selectedTone = selectedMode == MainlineSwarmMode.weightOptimization
+        ? _MainlineSignalTone.positive
+        : selectedMode == MainlineSwarmMode.hybrid
+        ? _MainlineSignalTone.calm
+        : _MainlineSignalTone.warning;
+    final selectedColor = _mainlineToneColor(context, selectedTone);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: palette.surfaceAlt,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: palette.border.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          _MainlineSwarmModeSummary(mode: selectedMode, color: selectedColor),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: mainlineSwarmModeOrder.map((mode) {
+              final active = mode == selectedMode;
+              return _MainlineSwarmModeChip(
+                mode: mode,
+                active: active,
+                onTap: () => unawaited(controller.setMainlineSwarmMode(mode)),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MainlineSwarmModeSummary extends StatelessWidget {
+  const _MainlineSwarmModeSummary({required this.mode, required this.color});
+
+  final MainlineSwarmMode mode;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Text(
+              _mainlineSwarmModeVerdict(mode),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: color,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(width: 6),
+            _Badge(
+              text: mode == MainlineSwarmMode.weightOptimization
+                  ? '默认推荐'
+                  : '辅助参考',
+              background: color.withValues(alpha: 0.12),
+              foreground: color,
+            ),
+          ],
+        ),
+        const SizedBox(height: 3),
+        Text(
+          mainlineSwarmModeDescription(mode),
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: palette.textSecondary,
+            height: 1.35,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MainlineSwarmModeChip extends StatelessWidget {
+  const _MainlineSwarmModeChip({
+    required this.mode,
+    required this.active,
+    required this.onTap,
+  });
+
+  final MainlineSwarmMode mode;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final color = active ? palette.accentStrong : palette.textSecondary;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? palette.selectedSurface : palette.surface,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: active
+                ? palette.accent.withValues(alpha: 0.35)
+                : palette.border,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(_mainlineSwarmModeIcon(mode), size: 15, color: color),
+            const SizedBox(width: 5),
+            Text(
+              mainlineSwarmModeLabel(mode),
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: color,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+IconData _mainlineSwarmModeIcon(MainlineSwarmMode mode) {
+  switch (mode) {
+    case MainlineSwarmMode.weightOptimization:
+      return Icons.trending_up_rounded;
+    case MainlineSwarmMode.agentVoting:
+      return Icons.groups_2_rounded;
+    case MainlineSwarmMode.hybrid:
+      return Icons.join_inner_rounded;
+  }
+}
+
+String _mainlineSwarmModeVerdict(MainlineSwarmMode mode) {
+  switch (mode) {
+    case MainlineSwarmMode.weightOptimization:
+      return '首选：稳定、可回测';
+    case MainlineSwarmMode.agentVoting:
+      return '更像风控会诊';
+    case MainlineSwarmMode.hybrid:
+      return '折中但更保守';
+  }
+}
+
+class _MainlineSwarmActionCard extends StatelessWidget {
+  const _MainlineSwarmActionCard({required this.analysis});
+
+  final MainlineSwarmAnalysis analysis;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    final toneColor = _mainlineToneColor(
+      context,
+      _mainlineToneForConclusion(analysis.conclusion),
+    );
+    final rows = <_MainlineSwarmActionRow>[
+      _MainlineSwarmActionRow('总分', analysis.totalScore.toStringAsFixed(0)),
+      _MainlineSwarmActionRow('仓位倾向', analysis.positionBias),
+      _MainlineSwarmActionRow('触发条件', analysis.triggerCondition),
+      _MainlineSwarmActionRow('最大风险', analysis.maxRisk),
+      _MainlineSwarmActionRow('证据链', analysis.evidenceChain),
+      if (analysis.trendJudgment.isNotEmpty)
+        _MainlineSwarmActionRow('趋势判断', analysis.trendJudgment),
+    ];
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: palette.surfaceAlt,
+        borderRadius: BorderRadius.circular(8),
+        border: Border(left: BorderSide(color: toneColor, width: 4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: rows.map((row) {
+          final isScore = row.label == '总分';
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                SizedBox(
+                  width: 72,
+                  child: Text(
+                    row.label,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: palette.textTertiary,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    row.value,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: isScore ? toneColor : palette.textSecondary,
+                      fontWeight: isScore ? FontWeight.w900 : FontWeight.w600,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
+class _MainlineSwarmActionRow {
+  const _MainlineSwarmActionRow(this.label, this.value);
+
+  final String label;
+  final String value;
+}
+
+class _MainlineSwarmRadarChart extends StatelessWidget {
+  const _MainlineSwarmRadarChart({required this.analysis});
+
+  final MainlineSwarmAnalysis analysis;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: palette.surfaceAlt,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: palette.border.withValues(alpha: 0.45)),
+      ),
+      child: AspectRatio(
+        aspectRatio: 1,
+        child: CustomPaint(
+          key: const ValueKey('mainlineSwarmRadarChart'),
+          painter: _MainlineSwarmRadarPainter(
+            factors: analysis.factors,
+            lineColor: _mainlineToneColor(
+              context,
+              _mainlineToneForConclusion(analysis.conclusion),
+            ),
+            gridColor: palette.border,
+            textColor: palette.textSecondary,
+            mutedTextColor: palette.textTertiary,
+            fillColor: _mainlineToneColor(
+              context,
+              _mainlineToneForConclusion(analysis.conclusion),
+            ).withValues(alpha: 0.18),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MainlineSwarmRadarPainter extends CustomPainter {
+  _MainlineSwarmRadarPainter({
+    required this.factors,
+    required this.lineColor,
+    required this.fillColor,
+    required this.gridColor,
+    required this.textColor,
+    required this.mutedTextColor,
+  });
+
+  final List<MainlineFactorScore> factors;
+  final Color lineColor;
+  final Color fillColor;
+  final Color gridColor;
+  final Color textColor;
+  final Color mutedTextColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final ordered = mainlineFactorAxisOrder.map((axis) {
+      return factors.firstWhere(
+        (factor) => factor.axis == axis,
+        orElse: () => MainlineFactorScore(axis: axis, score: 0, weight: 0),
+      );
+    }).toList();
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = math.min(size.width, size.height) * 0.34;
+    final gridPaint = Paint()
+      ..color = gridColor.withValues(alpha: 0.7)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    for (var level = 1; level <= 4; level += 1) {
+      final path = Path();
+      final levelRadius = radius * level / 4;
+      for (var i = 0; i < ordered.length; i += 1) {
+        final point = _radarPoint(center, levelRadius, i, ordered.length);
+        if (i == 0) {
+          path.moveTo(point.dx, point.dy);
+        } else {
+          path.lineTo(point.dx, point.dy);
+        }
+      }
+      path.close();
+      canvas.drawPath(path, gridPaint);
+    }
+    for (var i = 0; i < ordered.length; i += 1) {
+      final point = _radarPoint(center, radius, i, ordered.length);
+      canvas.drawLine(center, point, gridPaint);
+    }
+    final fillPath = Path();
+    for (var i = 0; i < ordered.length; i += 1) {
+      final scoreRadius = radius * (ordered[i].score.clamp(0, 100) / 100);
+      final point = _radarPoint(center, scoreRadius, i, ordered.length);
+      if (i == 0) {
+        fillPath.moveTo(point.dx, point.dy);
+      } else {
+        fillPath.lineTo(point.dx, point.dy);
+      }
+    }
+    fillPath.close();
+    canvas.drawPath(
+      fillPath,
+      Paint()
+        ..color = fillColor
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawPath(
+      fillPath,
+      Paint()
+        ..color = lineColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+    for (var i = 0; i < ordered.length; i += 1) {
+      final labelPoint = _radarPoint(center, radius + 26, i, ordered.length);
+      _drawRadarLabel(canvas, labelPoint, ordered[i], size);
+    }
+  }
+
+  Offset _radarPoint(Offset center, double radius, int index, int total) {
+    final angle = -math.pi / 2 + math.pi * 2 * index / total;
+    return Offset(
+      center.dx + math.cos(angle) * radius,
+      center.dy + math.sin(angle) * radius,
+    );
+  }
+
+  void _drawRadarLabel(
+    Canvas canvas,
+    Offset anchor,
+    MainlineFactorScore factor,
+    Size size,
+  ) {
+    final label = '${factor.label}\n${factor.score.toStringAsFixed(0)}';
+    final painter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          color: textColor,
+          fontSize: 11,
+          height: 1.15,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+      maxLines: 2,
+    )..layout(maxWidth: 62);
+    final dx = (anchor.dx - painter.width / 2).clamp(
+      0.0,
+      size.width - painter.width,
+    );
+    final dy = (anchor.dy - painter.height / 2).clamp(
+      0.0,
+      size.height - painter.height,
+    );
+    painter.paint(canvas, Offset(dx, dy));
+  }
+
+  @override
+  bool shouldRepaint(covariant _MainlineSwarmRadarPainter oldDelegate) {
+    return oldDelegate.factors != factors ||
+        oldDelegate.lineColor != lineColor ||
+        oldDelegate.fillColor != fillColor ||
+        oldDelegate.gridColor != gridColor ||
+        oldDelegate.textColor != textColor;
+  }
+}
+
+class _MainlineSwarmFactorSummary extends StatelessWidget {
+  const _MainlineSwarmFactorSummary({required this.analysis});
+
+  final MainlineSwarmAnalysis analysis;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = constraints.maxWidth >= 760
+            ? 3
+            : constraints.maxWidth >= 520
+            ? 2
+            : 1;
+        final width = columns == 1
+            ? constraints.maxWidth
+            : (constraints.maxWidth - (columns - 1) * 8) / columns;
+        return Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: analysis.factors.map((factor) {
+            final color = _mainlineFactorColor(context, factor.score);
+            return SizedBox(
+              width: width,
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: palette.surfaceAlt,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: palette.border.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            factor.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: palette.textTertiary,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                          ),
+                        ),
+                        Text(
+                          factor.score.toStringAsFixed(0),
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(
+                                color: color,
+                                fontWeight: FontWeight.w900,
+                              ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: factor.score.clamp(0, 100) / 100,
+                        minHeight: 5,
+                        backgroundColor: palette.border.withValues(alpha: 0.3),
+                        valueColor: AlwaysStoppedAnimation<Color>(color),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '权重 ${(factor.weight * 100).toStringAsFixed(0)}% · ${factor.evidence}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: palette.textSecondary,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }).toList(),
+        );
+      },
+    );
+  }
+}
+
+class _MainlineSwarmVoteSummary extends StatelessWidget {
+  const _MainlineSwarmVoteSummary({required this.votes});
+
+  final List<MainlineAgentVote> votes;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: palette.surfaceAlt,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: palette.border.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            '蜂群投票',
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 8),
+          ...votes.take(7).map((vote) {
+            final color = _mainlineToneColor(
+              context,
+              _mainlineToneForConclusion(vote.stance),
+            );
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  _Badge(
+                    text: vote.stance,
+                    background: color.withValues(alpha: 0.12),
+                    foreground: color,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${vote.role}：${vote.reason}',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: palette.textSecondary,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    vote.score.toStringAsFixed(0),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: color,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+}
+
+class _MainlineInlineHelpSection extends StatefulWidget {
+  const _MainlineInlineHelpSection({
     required this.title,
     required this.children,
   });
@@ -5444,78 +6407,90 @@ class _MainlineCollapsibleHelpPanel extends StatefulWidget {
   final List<_MainlineHelpItem> children;
 
   @override
-  State<_MainlineCollapsibleHelpPanel> createState() =>
-      _MainlineCollapsibleHelpPanelState();
+  State<_MainlineInlineHelpSection> createState() =>
+      _MainlineInlineHelpSectionState();
 }
 
-class _MainlineCollapsibleHelpPanelState
-    extends State<_MainlineCollapsibleHelpPanel> {
+class _MainlineInlineHelpSectionState
+    extends State<_MainlineInlineHelpSection> {
   bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
     final palette = _paletteOf(context);
-    return _AppPanel(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          InkWell(
-            borderRadius: BorderRadius.circular(12),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
             onTap: () => setState(() => _expanded = !_expanded),
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
+              padding: EdgeInsets.zero,
               child: Row(
                 children: <Widget>[
-                  Icon(Icons.help_outline_rounded, color: palette.accentStrong),
-                  const SizedBox(width: 8),
+                  Container(
+                    width: 26,
+                    height: 26,
+                    decoration: BoxDecoration(
+                      color: palette.accentStrong.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Icon(
+                      Icons.info_outline_rounded,
+                      color: palette.accentStrong,
+                      size: 15,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Text(
                       widget.title,
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w900,
+                        color: palette.textPrimary,
+                        fontSize: 14,
+                        height: 1.16,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
                   Icon(
                     _expanded
-                        ? Icons.expand_less_rounded
-                        : Icons.expand_more_rounded,
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_right_rounded,
                     color: palette.textTertiary,
+                    size: 18,
                   ),
                 ],
               ),
             ),
           ),
-          if (_expanded) ...<Widget>[
-            const SizedBox(height: 10),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final columns = constraints.maxWidth >= 720
-                    ? 2
-                    : constraints.maxWidth >= 520
-                    ? 2
-                    : 1;
-                final width = columns == 1
-                    ? constraints.maxWidth
-                    : (constraints.maxWidth - 8) / 2;
-                return Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: widget.children
-                      .map(
-                        (item) => SizedBox(
-                          width: width,
-                          child: _MainlineHelpTile(item: item),
-                        ),
-                      )
-                      .toList(),
-                );
-              },
-            ),
-          ],
+        ),
+        if (_expanded) ...<Widget>[
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth >= 520 ? 2 : 1;
+              final width = columns == 1
+                  ? constraints.maxWidth
+                  : (constraints.maxWidth - 8) / 2;
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: widget.children
+                    .map(
+                      (item) => SizedBox(
+                        width: width,
+                        child: _MainlineHelpTile(item: item),
+                      ),
+                    )
+                    .toList(),
+              );
+            },
+          ),
         ],
-      ),
+      ],
     );
   }
 }
@@ -5654,10 +6629,10 @@ class _MainlineHelpTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = _paletteOf(context);
     return Container(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
       decoration: BoxDecoration(
         color: palette.surfaceAlt,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: palette.border.withValues(alpha: 0.45)),
       ),
       child: Column(
@@ -5675,7 +6650,7 @@ class _MainlineHelpTile extends StatelessWidget {
             item.description,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: palette.textTertiary,
-              height: 1.45,
+              height: 1.32,
             ),
           ),
         ],
@@ -5685,9 +6660,10 @@ class _MainlineHelpTile extends StatelessWidget {
 }
 
 class _MainlineTrendPanel extends StatelessWidget {
-  const _MainlineTrendPanel({required this.snapshot});
+  const _MainlineTrendPanel({required this.snapshot, required this.help});
 
   final MainlineFundSignalSnapshot snapshot;
+  final _MainlineInlineHelpSection help;
 
   @override
   Widget build(BuildContext context) {
@@ -5761,6 +6737,8 @@ class _MainlineTrendPanel extends StatelessWidget {
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          help,
         ],
       ),
     );
@@ -6435,6 +7413,14 @@ class _MainlineCandidateRow extends StatelessWidget {
               foreground: color,
             ),
             const SizedBox(height: 6),
+            if (candidate.swarmScore != null) ...<Widget>[
+              _Badge(
+                text: '蜂群 ${candidate.swarmScore!.toStringAsFixed(0)}',
+                background: palette.selectedSurface,
+                foreground: palette.accentStrong,
+              ),
+              const SizedBox(height: 6),
+            ],
             Text(
               _signedPercent(candidate.changePct),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -6461,6 +7447,27 @@ Color _mainlineToneColor(BuildContext context, _MainlineSignalTone tone) {
     case _MainlineSignalTone.danger:
       return palette.dangerText;
   }
+}
+
+Color _mainlineSignalColor(BuildContext context, _MainlineSignal signal) {
+  final palette = _paletteOf(context);
+  switch (signal.title) {
+    case '承压':
+    case '真过热':
+      return palette.dangerText;
+    case '平稳':
+    case '正常':
+    case '启动':
+    case '趋势启动':
+    case '超跌':
+      return palette.successText;
+    case '观察':
+      return palette.accentStrong;
+    case '高位':
+    case '高位强势':
+      return palette.warningText;
+  }
+  return _mainlineToneColor(context, signal.tone);
 }
 
 class _MainlineAiInterpretationPanel extends StatelessWidget {
@@ -6589,6 +7596,51 @@ class _MainlineAiInterpretationPanel extends StatelessWidget {
             const SizedBox(height: 6),
             ...current.risks.map((text) => _MainlineHelpBullet(text: text)),
           ],
+          if (current.riskFactors.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            Text(
+              '风险因素分析',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: palette.warningText,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...current.riskFactors.map(
+              (text) => _MainlineHelpBullet(text: text),
+            ),
+          ],
+          if (current.keyInsights.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            Text(
+              '关键洞察',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: palette.accentStrong,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...current.keyInsights.map(
+              (text) => _MainlineHelpBullet(text: text),
+            ),
+          ],
+          if (current.historicalContext.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            Text(
+              '历史对比',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: palette.textTertiary,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              current.historicalContext,
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(height: 1.55),
+            ),
+          ],
         ],
       ),
     );
@@ -6673,6 +7725,28 @@ _MainlineSignalTone _mainlineToneFromString(String value) {
   }
 }
 
+_MainlineSignalTone _mainlineToneForConclusion(String value) {
+  switch (value) {
+    case '偏多':
+      return _MainlineSignalTone.positive;
+    case '偏谨慎':
+      return _MainlineSignalTone.warning;
+    default:
+      return _MainlineSignalTone.calm;
+  }
+}
+
+Color _mainlineFactorColor(BuildContext context, double score) {
+  final palette = _paletteOf(context);
+  if (score >= 66) {
+    return palette.successText;
+  }
+  if (score <= 45) {
+    return palette.warningText;
+  }
+  return palette.accentStrong;
+}
+
 String _mainlineToneForMarketState(MainlineMarketState state) {
   switch (state) {
     case MainlineMarketState.highPositionStrong:
@@ -6699,13 +7773,13 @@ class _MainlineHelpItem {
 IconData _mainlineSignalIcon(String label) {
   switch (label) {
     case '主线基因':
-      return Icons.route_rounded;
+      return Icons.route_outlined;
     case '价格信号':
-      return Icons.price_check_rounded;
+      return Icons.warning_amber_rounded;
     case '波动信号':
-      return Icons.monitor_heart_outlined;
+      return Icons.trending_up_rounded;
     case '动量信号':
-      return Icons.bolt_rounded;
+      return Icons.schedule_rounded;
     case '技术信号':
       return Icons.show_chart_rounded;
     default:
@@ -6752,14 +7826,16 @@ _MainlineTrade _mainlineTradeFromRecord(MainlineTradeRecord record) {
 }
 
 _MainlineCandidateFund _mainlineCandidateFromModel(
-  MainlineCandidateFund candidate,
-) {
+  MainlineCandidateFund candidate, {
+  MainlineSwarmAnalysis? swarmAnalysis,
+}) {
   return _MainlineCandidateFund(
     name: candidate.name,
     code: candidate.code,
     tag: candidate.tag,
     signal: candidate.signal,
     score: candidate.score,
+    swarmScore: swarmAnalysis?.totalScore,
     changePct: candidate.changePct,
     tone: _mainlineToneFromString(candidate.tone),
   );
@@ -6848,6 +7924,7 @@ class _MainlineCandidateFund {
     required this.tag,
     required this.signal,
     required this.score,
+    required this.swarmScore,
     required this.changePct,
     required this.tone,
   });
@@ -6857,6 +7934,7 @@ class _MainlineCandidateFund {
   final String tag;
   final String signal;
   final int score;
+  final double? swarmScore;
   final double? changePct;
   final _MainlineSignalTone tone;
 }

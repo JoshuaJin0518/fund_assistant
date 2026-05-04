@@ -12,6 +12,9 @@ const _allowedHosts = <String>{
   '91.push2his.eastmoney.com',
   'emdatah5.eastmoney.com',
   'emappdata.eastmoney.com',
+  'api.fund.eastmoney.com',
+  'fundsuggest.eastmoney.com',
+  'fundmobapi.eastmoney.com',
   'fundf10.eastmoney.com',
   'query.sse.com.cn',
   'www.szse.cn',
@@ -57,51 +60,116 @@ Future<void> _handleRequest(HttpRequest request) async {
 
   final targetText = request.uri.queryParameters['url'] ?? '';
   final target = Uri.tryParse(targetText);
-  if (target == null ||
-      target.scheme != 'https' ||
-      !_allowedHosts.contains(target.host)) {
+  if (!isSupportedEastMoneyProxyTarget(target)) {
     request.response.statusCode = HttpStatus.badRequest;
     request.response.write('Unsupported EastMoney URL.');
     await request.response.close();
     return;
   }
+  final targetUri = target!;
+  final requestBody = request.method == 'POST'
+      ? await utf8.decoder.bind(request).join()
+      : null;
 
-  final client = _eastMoneyHttpClient();
+  Object? lastError;
   try {
-    final upstreamRequest = request.method == 'POST'
-        ? await client.postUrl(target)
-        : await client.getUrl(target);
-    upstreamRequest.headers
-      ..set(HttpHeaders.userAgentHeader, _eastMoneyUserAgent)
-      ..set(HttpHeaders.acceptHeader, _acceptHeaderFor(target))
-      ..set(HttpHeaders.refererHeader, _refererHeaderFor(target));
-    final origin = _originHeaderFor(target);
-    if (origin.isNotEmpty) {
-      upstreamRequest.headers.set('Origin', origin);
-    }
-    if (request.method == 'POST') {
-      final body = await utf8.decoder.bind(request).join();
-      upstreamRequest.headers.contentType = ContentType.json;
-      upstreamRequest.write(body);
-    }
+    for (var attempt = 0; attempt < _proxyAttemptCount(targetUri); attempt++) {
+      final client = _eastMoneyHttpClient();
+      try {
+        final upstreamRequest = request.method == 'POST'
+            ? await client.postUrl(targetUri)
+            : await client.getUrl(targetUri);
+        upstreamRequest.headers
+          ..set(HttpHeaders.userAgentHeader, _eastMoneyUserAgent)
+          ..set(HttpHeaders.acceptHeader, _acceptHeaderFor(targetUri))
+          ..set(HttpHeaders.refererHeader, _refererHeaderFor(targetUri));
+        final origin = _originHeaderFor(targetUri);
+        if (origin.isNotEmpty) {
+          upstreamRequest.headers.set('Origin', origin);
+        }
+        if (request.method == 'POST') {
+          upstreamRequest.headers.contentType = ContentType.json;
+          upstreamRequest.write(requestBody ?? '');
+        }
 
-    final upstreamResponse = await upstreamRequest.close();
-    request.response.statusCode = upstreamResponse.statusCode;
-    request.response.headers.contentType = _contentTypeFor(target);
-    await request.response.addStream(upstreamResponse);
+        final upstreamResponse = await upstreamRequest.close();
+        request.response.statusCode = upstreamResponse.statusCode;
+        request.response.headers.contentType = _contentTypeFor(targetUri);
+        await request.response.addStream(upstreamResponse);
+        return;
+      } catch (error) {
+        lastError = error;
+        if (!_shouldRetryProxyError(error) ||
+            attempt >= _proxyAttemptCount(targetUri) - 1) {
+          rethrow;
+        }
+        await Future<void>.delayed(Duration(milliseconds: 180 * (attempt + 1)));
+      } finally {
+        client.close(force: true);
+      }
+    }
   } catch (error) {
+    if (_shouldReturnEmptyJsonFallback(targetUri, error)) {
+      request.response.statusCode = HttpStatus.ok;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(_emptyJsonFallbackBody(targetUri, error));
+      return;
+    }
     request.response.statusCode = HttpStatus.badGateway;
     request.response.headers.contentType = ContentType.json;
     request.response.write(
       jsonEncode(<String, Object>{
         'error': 'eastmoney_proxy_failed',
-        'message': error.toString(),
+        'message': (lastError ?? error).toString(),
       }),
     );
   } finally {
-    client.close(force: true);
     await request.response.close();
   }
+}
+
+bool isSupportedEastMoneyProxyTarget(Uri? target) {
+  return target != null &&
+      target.scheme == 'https' &&
+      _allowedHosts.contains(target.host);
+}
+
+int _proxyAttemptCount(Uri target) {
+  return target.host == 'www.szse.cn' ? 2 : 1;
+}
+
+bool _shouldRetryProxyError(Object error) {
+  final message = error.toString();
+  return message.contains('Connection closed before full header') ||
+      message.contains('Connection reset') ||
+      message.contains('response ended prematurely') ||
+      message.contains('ended prematurely') ||
+      message.contains('ResponseEnded') ||
+      message.contains('Empty reply') ||
+      message.contains('HandshakeException');
+}
+
+bool _shouldReturnEmptyJsonFallback(Uri target, Object error) {
+  return target.host == 'www.szse.cn' &&
+      target.path == '/api/report/ShowReport/data' &&
+      _shouldRetryProxyError(error);
+}
+
+String _emptyJsonFallbackBody(Uri target, Object error) {
+  if (target.host == 'www.szse.cn' &&
+      target.path == '/api/report/ShowReport/data') {
+    return jsonEncode(<Map<String, Object>>[
+      <String, Object>{
+        'data': <Object>[],
+        'error': 'szse_upstream_unavailable',
+        'message': error.toString(),
+      },
+    ]);
+  }
+  return jsonEncode(<String, Object>{
+    'error': 'upstream_unavailable',
+    'message': error.toString(),
+  });
 }
 
 HttpClient _eastMoneyHttpClient() {
@@ -264,6 +332,9 @@ void _setCorsHeaders(HttpResponse response, String? origin) {
 String _acceptHeaderFor(Uri target) {
   if (target.host == 'emdatah5.eastmoney.com' ||
       target.host == 'emappdata.eastmoney.com' ||
+      target.host == 'api.fund.eastmoney.com' ||
+      target.host == 'fundsuggest.eastmoney.com' ||
+      target.host == 'fundmobapi.eastmoney.com' ||
       target.host == 'query.sse.com.cn' ||
       target.host == 'www.szse.cn') {
     return 'application/json,text/plain,*/*';
@@ -277,6 +348,13 @@ String _refererHeaderFor(Uri target) {
   }
   if (target.host == 'emappdata.eastmoney.com') {
     return 'https://guba.eastmoney.com/rank/';
+  }
+  if (target.host == 'api.fund.eastmoney.com') {
+    return 'https://fundf10.eastmoney.com/';
+  }
+  if (target.host == 'fundsuggest.eastmoney.com' ||
+      target.host == 'fundmobapi.eastmoney.com') {
+    return 'https://fund.eastmoney.com/';
   }
   if (target.host == 'query.sse.com.cn') {
     return 'https://www.sse.com.cn/market/funddata/volumn/etfvolumn/';
@@ -300,6 +378,9 @@ String _originHeaderFor(Uri target) {
 ContentType _contentTypeFor(Uri target) {
   if (target.host == 'emdatah5.eastmoney.com' ||
       target.host == 'emappdata.eastmoney.com' ||
+      target.host == 'api.fund.eastmoney.com' ||
+      target.host == 'fundsuggest.eastmoney.com' ||
+      target.host == 'fundmobapi.eastmoney.com' ||
       target.host == 'query.sse.com.cn' ||
       target.host == 'www.szse.cn') {
     return ContentType.json;

@@ -101,15 +101,13 @@ class EastMoneyFundRepository implements FundRepository {
     try {
       holdingResponse = await _fetchHoldings(code);
     } catch (_) {}
+    final profileHistory = profile['navHistory'] is List<FundNavPoint>
+        ? List<FundNavPoint>.from(profile['navHistory'] as List<FundNavPoint>)
+        : const <FundNavPoint>[];
     try {
-      final profileHistory = profile['navHistory'];
-      if (profileHistory is List<FundNavPoint>) {
-        navHistory = profileHistory;
-      }
-      if (navHistory.isEmpty) {
-        navHistory = await _fetchNavHistory(code);
-      }
+      navHistory = await _fetchNavHistory(code);
     } catch (_) {}
+    navHistory = _mergeNavHistories(navHistory, profileHistory);
 
     return FundSnapshot(
       code: code,
@@ -359,6 +357,110 @@ class EastMoneyFundRepository implements FundRepository {
   }
 
   Future<List<FundNavPoint>> _fetchNavHistory(String code) async {
+    var jsonPoints = const <FundNavPoint>[];
+    try {
+      jsonPoints = await _fetchNavHistoryFromJsonApi(code);
+      if (jsonPoints.length >= 250) {
+        return jsonPoints;
+      }
+    } catch (_) {
+      // Keep the older HTML-backed endpoint as a fallback because EastMoney
+      // occasionally changes availability or CORS behavior per host.
+    }
+    try {
+      final htmlPoints = await _fetchNavHistoryFromHtmlApi(code);
+      return _mergeNavHistories(jsonPoints, htmlPoints);
+    } catch (_) {
+      return jsonPoints;
+    }
+  }
+
+  List<FundNavPoint> _mergeNavHistories(
+    List<FundNavPoint> primary,
+    List<FundNavPoint> secondary,
+  ) {
+    if (primary.isEmpty) {
+      return List<FundNavPoint>.from(secondary)
+        ..sort((left, right) => left.date.compareTo(right.date));
+    }
+    if (secondary.isEmpty) {
+      return List<FundNavPoint>.from(primary)
+        ..sort((left, right) => left.date.compareTo(right.date));
+    }
+    final byDate = <String, FundNavPoint>{};
+    for (final point in secondary) {
+      if (point.date.trim().isNotEmpty && point.unitNav > 0) {
+        byDate[point.date] = point;
+      }
+    }
+    for (final point in primary) {
+      if (point.date.trim().isNotEmpty && point.unitNav > 0) {
+        byDate[point.date] = point;
+      }
+    }
+    return byDate.values.toList()
+      ..sort((left, right) => left.date.compareTo(right.date));
+  }
+
+  Future<List<FundNavPoint>> _fetchNavHistoryFromJsonApi(String code) async {
+    final points = <FundNavPoint>[];
+    final seenDates = <String>{};
+    const pageSize = 200;
+    const maxPages = 20;
+    var totalCount = 0;
+    for (var page = 1; page <= maxPages; page++) {
+      final uri = Uri.https('api.fund.eastmoney.com', '/f10/lsjz', {
+        'fundCode': code,
+        'pageIndex': '$page',
+        'pageSize': '$pageSize',
+        'startDate': '',
+        'endDate': '',
+        '_': DateTime.now().millisecondsSinceEpoch.toString(),
+      });
+      final payload = kIsWeb
+          ? await eastMoneyFetchJson(uri)
+          : await _getJsonPayload(
+              uri,
+              headers: <String, String>{
+                ..._headers,
+                'Referer': 'https://fundf10.eastmoney.com/jjjz_$code.html',
+              },
+            );
+      final data = payload['Data'] is Map
+          ? Map<String, dynamic>.from(payload['Data'] as Map)
+          : <String, dynamic>{};
+      final rows = data['LSJZList'] as List<dynamic>? ?? const <dynamic>[];
+      totalCount = intFromJson(payload['TotalCount'], totalCount);
+      if (rows.isEmpty) {
+        break;
+      }
+      for (final row in rows.whereType<Map>()) {
+        final item = Map<String, dynamic>.from(row);
+        final date = item['FSRQ']?.toString() ?? '';
+        final unitNav = tryParseNum(item['DWJZ']);
+        if (date.isEmpty || unitNav == null || unitNav <= 0) {
+          continue;
+        }
+        if (seenDates.add(date)) {
+          points.add(
+            FundNavPoint(
+              date: date,
+              unitNav: unitNav,
+              changePct: tryParseNum(item['JZZZL']),
+            ),
+          );
+        }
+      }
+      if (rows.length < pageSize ||
+          (totalCount > 0 && points.length >= totalCount)) {
+        break;
+      }
+    }
+    points.sort((left, right) => left.date.compareTo(right.date));
+    return points;
+  }
+
+  Future<List<FundNavPoint>> _fetchNavHistoryFromHtmlApi(String code) async {
     final points = <FundNavPoint>[];
     final seenDates = <String>{};
     for (var page = 1; page <= 13; page++) {
@@ -486,6 +588,23 @@ class EastMoneyFundRepository implements FundRepository {
       throw Exception('基金接口异常：${response.statusCode}');
     }
     return _parseJsonp(utf8.decode(response.bodyBytes));
+  }
+
+  Future<Map<String, dynamic>> _getJsonPayload(
+    Uri uri, {
+    Map<String, String>? headers,
+  }) async {
+    final response = await _client
+        .get(uri, headers: headers ?? _headers)
+        .timeout(const Duration(seconds: 12));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception('基金接口异常：${response.statusCode}');
+    }
+    final decoded = jsonDecode(_decodeHttpText(response));
+    if (decoded is! Map) {
+      throw const FormatException('基金接口返回格式错误');
+    }
+    return Map<String, dynamic>.from(decoded);
   }
 
   Future<String> _getText(Uri uri, {Map<String, String>? headers}) async {

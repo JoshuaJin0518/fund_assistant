@@ -58,6 +58,15 @@ abstract class AppStore {
     InvestmentSector sector = InvestmentSector.cpo,
   });
 
+  Future<StockMarketCache?> loadCachedStockMarket({
+    InvestmentSector sector = InvestmentSector.cpo,
+  });
+
+  Future<void> saveCachedStockMarket(
+    StockMarketCache? cache, {
+    InvestmentSector sector = InvestmentSector.cpo,
+  });
+
   Future<List<BriefChatMessage>> loadBriefChatMessages({
     InvestmentSector sector = InvestmentSector.cpo,
   });
@@ -111,6 +120,7 @@ abstract class EtfFlowRepository {
   Future<EtfFlowSnapshot> fetchSnapshot({
     Map<String, EtfShareBaseline> shareBaselines =
         const <String, EtfShareBaseline>{},
+    EtfFlowFetchProfile? fetchProfile,
   });
 }
 
@@ -129,6 +139,7 @@ class SharedPrefsAppStore implements AppStore {
   static const String _sectorMainlineSelectedPrefix =
       'mainline_selected_fund_v1_';
   static const String _sectorBriefPrefix = 'cached_brief_v2_';
+  static const String _sectorStockMarketPrefix = 'stock_market_cache_v1_';
   static const String _sectorBriefChatPrefix = 'brief_chat_v1_';
   static const String _sectorBriefChatSessionsPrefix =
       'brief_chat_sessions_v1_';
@@ -431,6 +442,37 @@ class SharedPrefsAppStore implements AppStore {
       return;
     }
     await prefs.setString(key, brief.encode());
+  }
+
+  @override
+  Future<StockMarketCache?> loadCachedStockMarket({
+    InvestmentSector sector = InvestmentSector.cpo,
+  }) async {
+    final prefs = await _prefs;
+    final raw = prefs.getString(_sectorKey(_sectorStockMarketPrefix, sector));
+    if (raw == null || raw.isEmpty) {
+      return null;
+    }
+    try {
+      final cache = StockMarketCache.decode(raw);
+      return cache.hasData ? cache : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> saveCachedStockMarket(
+    StockMarketCache? cache, {
+    InvestmentSector sector = InvestmentSector.cpo,
+  }) async {
+    final prefs = await _prefs;
+    final key = _sectorKey(_sectorStockMarketPrefix, sector);
+    if (cache == null || !cache.hasData) {
+      await prefs.remove(key);
+      return;
+    }
+    await prefs.setString(key, cache.encode());
   }
 
   @override

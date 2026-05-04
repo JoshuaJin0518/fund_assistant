@@ -12,6 +12,7 @@ class AppController extends ChangeNotifier {
     required this.briefRepository,
     EtfFlowRepository? etfFlowRepository,
     MainlineSignalService? mainlineSignalService,
+    MainlineSwarmAnalysisService? mainlineSwarmAnalysisService,
     CpoMarketService? marketService,
     OpenAiCompatibleLlmService? llmService,
     ApiSettings? initialSettings,
@@ -34,8 +35,18 @@ class AppController extends ChangeNotifier {
          initialTrackedFunds ?? const <TrackedFund>[],
        ),
        latestBrief = initialBrief,
-       etfFlowRepository = etfFlowRepository ?? EastMoneyEtfFlowRepository(),
+       etfFlowRepository =
+           etfFlowRepository ??
+           EastMoneyEtfFlowRepository(
+             fetchProfile:
+                 defaultTargetPlatform == TargetPlatform.android ||
+                     defaultTargetPlatform == TargetPlatform.iOS
+                 ? EtfFlowFetchProfile.mobile
+                 : EtfFlowFetchProfile.full,
+           ),
        mainlineSignalService = mainlineSignalService ?? MainlineSignalService(),
+       mainlineSwarmAnalysisService =
+           mainlineSwarmAnalysisService ?? MainlineSwarmAnalysisService(),
        marketService = marketService ?? CpoMarketService(),
        llmService = llmService ?? OpenAiCompatibleLlmService(),
        fundSnapshots = Map<String, FundSnapshot>.from(
@@ -63,6 +74,7 @@ class AppController extends ChangeNotifier {
   final BriefRepository briefRepository;
   final EtfFlowRepository etfFlowRepository;
   final MainlineSignalService mainlineSignalService;
+  final MainlineSwarmAnalysisService mainlineSwarmAnalysisService;
   final CpoMarketService marketService;
   final OpenAiCompatibleLlmService llmService;
   final Duration aiStreamUpdateInterval;
@@ -95,6 +107,10 @@ class AppController extends ChangeNotifier {
   List<MainlineCandidateFund> mainlineCandidates = <MainlineCandidateFund>[];
   MainlineAiInterpretation? mainlineAiInterpretation;
   MainlineAiInterpretationState mainlineAiInterpretationState;
+  MainlineSwarmMode mainlineSwarmMode = MainlineSwarmMode.weightOptimization;
+  MainlineSwarmAnalysis? mainlineSwarmAnalysis;
+  Map<String, MainlineSwarmAnalysis> mainlineSwarmAnalyses =
+      <String, MainlineSwarmAnalysis>{};
   DateTime? lastFundRefreshAt;
   DateTime? lastStockRefreshAt;
   DateTime? lastEtfFlowRefreshAt;
@@ -102,7 +118,9 @@ class AppController extends ChangeNotifier {
   bool isRefreshingFundsSilently = false;
   bool isRefreshingStocks = false;
   bool isRefreshingEtfFlow = false;
+  bool isEnhancingEtfFlow = false;
   bool isRefreshingMainline = false;
+  bool isGeneratingMainlineSwarm = false;
   bool _pendingFundRefresh = false;
   bool isHydrating = false;
   bool hasHydrated = false;
@@ -115,6 +133,7 @@ class AppController extends ChangeNotifier {
   String? stockError;
   String? etfFlowError;
   String? mainlineError;
+  String? mainlineSwarmError;
   String? briefChatError;
   String? connectionMessage;
   bool? connectionSucceeded;
@@ -125,8 +144,10 @@ class AppController extends ChangeNotifier {
   int _fundRefreshVersion = 0;
   int _mainlineRefreshVersion = 0;
   int _mainlineAiVersion = 0;
+  int _mainlineSwarmVersion = 0;
   int _stockRefreshVersion = 0;
   int _etfFlowRefreshVersion = 0;
+  int _etfFlowEnhanceVersion = 0;
   int _briefGenerationVersion = 0;
   bool _isAppForeground = true;
   bool _pendingBriefRetryAfterBackground = false;
@@ -346,7 +367,13 @@ class AppController extends ChangeNotifier {
 
   static AppController create() {
     final fundRepository = EastMoneyFundRepository();
-    final etfFlowRepository = EastMoneyEtfFlowRepository();
+    final etfFlowRepository = EastMoneyEtfFlowRepository(
+      fetchProfile:
+          defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS
+          ? EtfFlowFetchProfile.mobile
+          : EtfFlowFetchProfile.full,
+    );
     final marketService = CpoMarketService();
     final llmService = OpenAiCompatibleLlmService();
     return AppController(
@@ -418,6 +445,7 @@ class AppController extends ChangeNotifier {
       sector: sector,
     );
     final cachedBriefFuture = store.loadCachedBrief(sector: sector);
+    final stockMarketCacheFuture = store.loadCachedStockMarket(sector: sector);
     final chatMessagesFuture = store.loadBriefChatMessages(sector: sector);
     final chatSessionsFuture = store.loadBriefChatSessions(sector: sector);
 
@@ -426,6 +454,7 @@ class AppController extends ChangeNotifier {
     final nextPositions = await positionsFuture;
     final nextMainlineSelectedCode = await mainlineSelectedCodeFuture;
     final nextBrief = await cachedBriefFuture;
+    final nextStockMarketCache = await stockMarketCacheFuture;
     final nextMessages = await chatMessagesFuture;
     final nextSessions = await chatSessionsFuture;
     if (nextTrackedFunds.isEmpty && config.defaultFunds.isNotEmpty) {
@@ -438,6 +467,7 @@ class AppController extends ChangeNotifier {
       fundPositions: nextPositions,
       mainlineSelectedFundCode: nextMainlineSelectedCode,
       latestBrief: nextBrief,
+      stockMarketCache: nextStockMarketCache,
       briefChatMessages: nextMessages,
       briefChatSessions: nextSessions,
     );
@@ -451,15 +481,25 @@ class AppController extends ChangeNotifier {
       state.mainlineSelectedFundCode,
     );
     latestBrief = state.latestBrief;
+    final stockMarketCache = state.stockMarketCache;
+    latestSectorSnapshot = stockMarketCache?.sectorSnapshot;
+    latestQuotes = List<StockQuote>.from(
+      stockMarketCache?.quotes ?? const <StockQuote>[],
+    );
+    latestSignals = List<NewsSignal>.from(
+      stockMarketCache?.signals ?? const <NewsSignal>[],
+    );
+    holdingFocusStocks = List<RepresentativeStock>.from(
+      stockMarketCache?.holdingFocusStocks ?? const <RepresentativeStock>[],
+    );
+    sectorLeaderStocks = List<RepresentativeStock>.from(
+      stockMarketCache?.sectorLeaderStocks ?? const <RepresentativeStock>[],
+    );
+    stockSelectionSummary = stockMarketCache?.stockSelectionSummary ?? '';
+    lastStockRefreshAt = stockMarketCache?.updatedAt;
     briefChatMessages = List<BriefChatMessage>.from(state.briefChatMessages);
     briefChatSessions = List<BriefChatSession>.from(state.briefChatSessions);
-    latestSectorSnapshot = null;
-    latestQuotes = <StockQuote>[];
     holdingQuotes = <StockQuote>[];
-    latestSignals = <NewsSignal>[];
-    holdingFocusStocks = <RepresentativeStock>[];
-    sectorLeaderStocks = <RepresentativeStock>[];
-    stockSelectionSummary = '';
     briefWarnings = <String>[];
     aiWebSearchEvents = <String>[];
     aiReasoningSummary = '';
@@ -468,10 +508,10 @@ class AppController extends ChangeNotifier {
     stockError = null;
     briefChatError = null;
     mainlineError = null;
+    mainlineSwarmError = null;
     _resetMainlineAiInterpretation();
     _rebuildMainlineState();
     lastFundRefreshAt = null;
-    lastStockRefreshAt = null;
   }
 
   Future<void> switchSector(InvestmentSector sector) async {
@@ -526,12 +566,16 @@ class AppController extends ChangeNotifier {
       return;
     }
     final requestVersion = ++_etfFlowRefreshVersion;
+    _etfFlowEnhanceVersion += 1;
     isRefreshingEtfFlow = true;
+    isEnhancingEtfFlow = false;
     etfFlowError = null;
     if (runAi && apiSettings.isReady) {
       etfFlowAiDigestState = EtfFlowAiDigestState(
         status: EtfFlowAiDigestStatus.generating,
-        message: '规则矩阵已先行生成，正在请求模型增强解读。',
+        message: _shouldEnhanceEtfFlowAfterInitial()
+            ? '正在生成完整ETF资金矩阵，完成后请求模型增强解读。'
+            : '规则矩阵已先行生成，正在请求模型增强解读。',
         updatedAtIso: DateTime.now().toIso8601String(),
       );
     } else {
@@ -540,10 +584,14 @@ class AppController extends ChangeNotifier {
     notifyListeners();
 
     EtfFlowSnapshotSummary? nextSummary;
+    Map<String, EtfShareBaseline> shareBaselines =
+        const <String, EtfShareBaseline>{};
+    var shouldEnhanceAfterInitial = false;
     try {
-      final shareBaselines = await store.loadEtfShareBaselines();
+      shareBaselines = await store.loadEtfShareBaselines();
       final snapshot = await etfFlowRepository.fetchSnapshot(
         shareBaselines: shareBaselines,
+        fetchProfile: _initialEtfFlowFetchProfile(),
       );
       if (_etfFlowRefreshVersion != requestVersion) {
         return;
@@ -551,11 +599,21 @@ class AppController extends ChangeNotifier {
       await store.saveEtfShareBaselines(
         _etfShareBaselinesFromSnapshot(snapshot),
       );
+      shouldEnhanceAfterInitial = _shouldEnhanceEtfFlowAfterInitial();
       nextSummary = snapshot.toCachedSummary(bucketLimit: 50);
       etfFlowSummary = nextSummary;
       lastEtfFlowRefreshAt = snapshot.updatedAt;
       await store.saveCachedEtfFlowSnapshotSummary(nextSummary);
-      notifyListeners();
+      if (shouldEnhanceAfterInitial) {
+        isEnhancingEtfFlow = true;
+        if (runAi && apiSettings.isReady) {
+          etfFlowAiDigestState = EtfFlowAiDigestState(
+            status: EtfFlowAiDigestStatus.generating,
+            message: '规则矩阵已生成，正在后台补齐主题标签、热度和份额历史。',
+            updatedAtIso: DateTime.now().toIso8601String(),
+          );
+        }
+      }
     } catch (error) {
       if (_etfFlowRefreshVersion == requestVersion) {
         etfFlowError = 'ETF资金刷新失败：${describeError(error)}';
@@ -585,6 +643,17 @@ class AppController extends ChangeNotifier {
       }
     }
 
+    if (shouldEnhanceAfterInitial) {
+      unawaited(
+        _enhanceEtfFlowSnapshot(
+          shareBaselines: shareBaselines,
+          requestVersion: requestVersion,
+          runAi: runAi,
+        ),
+      );
+      return;
+    }
+
     if (!runAi || !apiSettings.isReady) {
       if (_etfFlowRefreshVersion == requestVersion) {
         etfFlowAiDigestState = const EtfFlowAiDigestState();
@@ -595,16 +664,92 @@ class AppController extends ChangeNotifier {
     await _generateEtfFlowAiDigest(nextSummary, requestVersion);
   }
 
+  EtfFlowFetchProfile? _initialEtfFlowFetchProfile() {
+    if (etfFlowRepository is! EastMoneyEtfFlowRepository) {
+      return null;
+    }
+    return _isMobilePlatform
+        ? EtfFlowFetchProfile.mobile
+        : EtfFlowFetchProfile.full;
+  }
+
+  bool get _isMobilePlatform =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+
+  bool _shouldEnhanceEtfFlowAfterInitial() {
+    return _isMobilePlatform && etfFlowRepository is EastMoneyEtfFlowRepository;
+  }
+
+  Future<void> _enhanceEtfFlowSnapshot({
+    required Map<String, EtfShareBaseline> shareBaselines,
+    required int requestVersion,
+    required bool runAi,
+  }) async {
+    final enhanceVersion = ++_etfFlowEnhanceVersion;
+    EtfFlowSnapshotSummary? enhancedSummary;
+    EtfFlowSnapshotSummary? fallbackSummary;
+    try {
+      final snapshot = await etfFlowRepository.fetchSnapshot(
+        shareBaselines: shareBaselines,
+        fetchProfile: EtfFlowFetchProfile.mobileEnhanced,
+      );
+      if (_etfFlowRefreshVersion != requestVersion ||
+          _etfFlowEnhanceVersion != enhanceVersion) {
+        return;
+      }
+      await store.saveEtfShareBaselines(
+        _etfShareBaselinesFromSnapshot(snapshot),
+      );
+      enhancedSummary = snapshot.toCachedSummary(bucketLimit: 50);
+      etfFlowSummary = enhancedSummary;
+      lastEtfFlowRefreshAt = snapshot.updatedAt;
+      await store.saveCachedEtfFlowSnapshotSummary(enhancedSummary);
+    } catch (error) {
+      if (_etfFlowRefreshVersion == requestVersion &&
+          _etfFlowEnhanceVersion == enhanceVersion) {
+        etfFlowError = 'ETF增强刷新失败：${describeError(error)}';
+        fallbackSummary = etfFlowSummary;
+      }
+    } finally {
+      if (_etfFlowRefreshVersion == requestVersion &&
+          _etfFlowEnhanceVersion == enhanceVersion) {
+        if (runAi &&
+            apiSettings.isReady &&
+            (enhancedSummary ?? fallbackSummary) != null) {
+          etfFlowAiDigestState = EtfFlowAiDigestState(
+            status: EtfFlowAiDigestStatus.generating,
+            message: '正在生成ETF资金矩阵AI解读。',
+            updatedAtIso: DateTime.now().toIso8601String(),
+          );
+        }
+        isEnhancingEtfFlow = false;
+        notifyListeners();
+      }
+    }
+    final digestSummary = enhancedSummary ?? fallbackSummary;
+    if (runAi && apiSettings.isReady && digestSummary != null) {
+      await _generateEtfFlowAiDigest(
+        digestSummary,
+        requestVersion,
+        notifyStart: false,
+      );
+    }
+  }
+
   Future<void> _generateEtfFlowAiDigest(
     EtfFlowSnapshotSummary summary,
-    int requestVersion,
-  ) async {
+    int requestVersion, {
+    bool notifyStart = true,
+  }) async {
     etfFlowAiDigestState = EtfFlowAiDigestState(
       status: EtfFlowAiDigestStatus.generating,
       message: '正在生成ETF资金矩阵AI解读。',
       updatedAtIso: DateTime.now().toIso8601String(),
     );
-    notifyListeners();
+    if (notifyStart) {
+      notifyListeners();
+    }
     try {
       final digest = await llmService.generateEtfFlowDigest(
         summary: summary,
@@ -726,23 +871,35 @@ class AppController extends ChangeNotifier {
     mainlineSelectedFundCode = selectedCode;
     final marketInput = _mainlineMarketInput();
     final snapshots = <MainlineFundSignalSnapshot>[];
+    final analyses = <String, MainlineSwarmAnalysis>{};
     for (final fund in trackedFunds) {
       final snapshot = fundSnapshots[fund.code];
       if (snapshot == null) {
         continue;
       }
-      snapshots.add(
-        mainlineSignalService.buildSnapshot(snapshot, market: marketInput),
+      final signalSnapshot = mainlineSignalService.buildSnapshot(
+        snapshot,
+        market: marketInput,
+      );
+      snapshots.add(signalSnapshot);
+      analyses[fund.code] = mainlineSwarmAnalysisService.buildAnalysis(
+        snapshot: signalSnapshot,
+        fundSnapshot: snapshot,
+        mode: mainlineSwarmMode,
+        etfFlowSummary: etfFlowSummary,
       );
     }
     mainlineCandidates = mainlineSignalService.buildCandidates(snapshots);
+    mainlineSwarmAnalyses = analyses;
     if (selectedCode == null) {
       mainlineSignalSnapshot = null;
+      mainlineSwarmAnalysis = null;
       return;
     }
     for (final snapshot in snapshots) {
       if (snapshot.code == selectedCode) {
         mainlineSignalSnapshot = snapshot;
+        mainlineSwarmAnalysis = analyses[selectedCode];
         return;
       }
     }
@@ -753,6 +910,46 @@ class AppController extends ChangeNotifier {
             baseSnapshot,
             market: marketInput,
           );
+    mainlineSwarmAnalysis =
+        mainlineSignalSnapshot == null || baseSnapshot == null
+        ? null
+        : mainlineSwarmAnalysisService.buildAnalysis(
+            snapshot: mainlineSignalSnapshot!,
+            fundSnapshot: baseSnapshot,
+            mode: mainlineSwarmMode,
+            etfFlowSummary: etfFlowSummary,
+          );
+    if (mainlineSwarmAnalysis != null) {
+      mainlineSwarmAnalyses = <String, MainlineSwarmAnalysis>{
+        ...mainlineSwarmAnalyses,
+        selectedCode: mainlineSwarmAnalysis!,
+      };
+    }
+  }
+
+  Future<void> _saveCurrentStockMarketCache(InvestmentSector sector) {
+    final updatedAt =
+        lastStockRefreshAt ??
+        (latestQuotes.isNotEmpty ||
+                latestSignals.isNotEmpty ||
+                latestSectorSnapshot != null
+            ? DateTime.now()
+            : null);
+    if (updatedAt == null) {
+      return store.saveCachedStockMarket(null, sector: sector);
+    }
+    return store.saveCachedStockMarket(
+      StockMarketCache(
+        updatedAtIso: updatedAt.toIso8601String(),
+        sectorSnapshot: latestSectorSnapshot,
+        quotes: latestQuotes,
+        signals: latestSignals,
+        holdingFocusStocks: holdingFocusStocks,
+        sectorLeaderStocks: sectorLeaderStocks,
+        stockSelectionSummary: stockSelectionSummary,
+      ),
+      sector: sector,
+    );
   }
 
   MainlineMarketInput _mainlineMarketInput() {
@@ -769,6 +966,23 @@ class AppController extends ChangeNotifier {
   void _resetMainlineAiInterpretation() {
     mainlineAiInterpretation = null;
     mainlineAiInterpretationState = const MainlineAiInterpretationState();
+  }
+
+  Future<void> setMainlineSwarmMode(MainlineSwarmMode mode) async {
+    if (mode == mainlineSwarmMode) {
+      return;
+    }
+    _mainlineSwarmVersion += 1;
+    mainlineSwarmMode = mode;
+    mainlineSwarmError = null;
+    _rebuildMainlineState();
+    notifyListeners();
+    if (apiSettings.isReady && mainlineSwarmAnalysis != null) {
+      await Future.wait(<Future<void>>[
+        refreshMainlineSwarmAnalysis(),
+        refreshMainlineAiInterpretation(),
+      ]);
+    }
   }
 
   Future<void> selectMainlineFund(String code) async {
@@ -826,7 +1040,10 @@ class AppController extends ChangeNotifier {
       }
       fundSnapshots = <String, FundSnapshot>{
         ...fundSnapshots,
-        selectedCode: snapshot,
+        selectedCode: _mergeSnapshotPreservingHistory(
+          fundSnapshots[selectedCode],
+          snapshot,
+        ),
       };
       trackedFunds = trackedFunds.map((fund) {
         if (fund.code != selectedCode) {
@@ -853,6 +1070,7 @@ class AppController extends ChangeNotifier {
             code: selectedCode,
           ),
         );
+        unawaited(refreshMainlineSwarmAnalysis());
       } else if (snapshotForAi != null) {
         mainlineAiInterpretationState = const MainlineAiInterpretationState();
       }
@@ -892,6 +1110,61 @@ class AppController extends ChangeNotifier {
       sector: activeSector,
       code: code,
     );
+  }
+
+  Future<void> refreshMainlineSwarmAnalysis() async {
+    final snapshot = mainlineSignalSnapshot;
+    final analysis = mainlineSwarmAnalysis;
+    final code = mainlineSelectedFundCode;
+    if (snapshot == null || analysis == null || code == null) {
+      mainlineSwarmError = null;
+      notifyListeners();
+      return;
+    }
+    if (!apiSettings.isReady) {
+      mainlineSwarmError = null;
+      notifyListeners();
+      return;
+    }
+    final sector = activeSector;
+    final requestVersion = ++_mainlineSwarmVersion;
+    isGeneratingMainlineSwarm = true;
+    mainlineSwarmError = null;
+    notifyListeners();
+    try {
+      final ai = await llmService.generateMainlineSwarmExplanation(
+        snapshot: snapshot,
+        analysis: analysis,
+        settings: apiSettings,
+      );
+      if (activeSector != sector ||
+          mainlineSelectedFundCode != code ||
+          _mainlineSwarmVersion != requestVersion) {
+        return;
+      }
+      final merged = mainlineSwarmAnalysisService.mergeAiExplanation(
+        base: analysis,
+        ai: ai,
+      );
+      mainlineSwarmAnalysis = merged;
+      mainlineSwarmAnalyses = <String, MainlineSwarmAnalysis>{
+        ...mainlineSwarmAnalyses,
+        code: merged,
+      };
+    } catch (error) {
+      if (activeSector == sector &&
+          mainlineSelectedFundCode == code &&
+          _mainlineSwarmVersion == requestVersion) {
+        mainlineSwarmError = '蜂群 AI 解释失败（${describeError(error)}），已保留规则蜂群结果。';
+      }
+    } finally {
+      if (activeSector == sector &&
+          mainlineSelectedFundCode == code &&
+          _mainlineSwarmVersion == requestVersion) {
+        isGeneratingMainlineSwarm = false;
+        notifyListeners();
+      }
+    }
   }
 
   Future<void> _generateMainlineAiInterpretation(
@@ -1014,7 +1287,10 @@ class AppController extends ChangeNotifier {
               );
         nextSnapshots[fund.code] = realtimeOnly
             ? _mergeRealtimeSnapshot(nextSnapshots[fund.code], snapshot)
-            : snapshot;
+            : _mergeSnapshotPreservingHistory(
+                nextSnapshots[fund.code],
+                snapshot,
+              );
         refreshedNames[fund.code] = snapshot.name;
         if (realtimeOnly && _isCurrentFundRefresh(sector, requestVersion)) {
           final activeCodes = trackedFunds.map((fund) => fund.code).toSet();
@@ -1030,6 +1306,23 @@ class AppController extends ChangeNotifier {
           notifyListeners();
         }
       } catch (_) {
+        final staleSnapshot = nextSnapshots[fund.code];
+        if (!realtimeOnly && staleSnapshot != null) {
+          try {
+            final realtime = await fundRepository.fetchRealtimeEstimate(
+              fund.code,
+              fallbackName: fund.name,
+            );
+            nextSnapshots[fund.code] = _mergeRealtimeSnapshot(
+              staleSnapshot,
+              realtime,
+            );
+            refreshedNames[fund.code] = realtime.name;
+            continue;
+          } catch (_) {
+            // Keep the last complete snapshot below; report the refresh gap.
+          }
+        }
         failedCodes.add(fund.code);
       }
     }
@@ -1089,6 +1382,113 @@ class AppController extends ChangeNotifier {
       estimatedChangePct: realtime.estimatedChangePct,
       estimateTime: realtime.estimateTime,
     );
+  }
+
+  FundSnapshot _mergeSnapshotPreservingHistory(
+    FundSnapshot? previous,
+    FundSnapshot snapshot,
+  ) {
+    if (previous == null) {
+      return snapshot;
+    }
+    final nextHistory = _longerNavHistory(
+      snapshot.navHistory,
+      previous.navHistory,
+    );
+    final historyLatest = nextHistory.isEmpty ? null : nextHistory.last;
+    final useHistoryLatest =
+        historyLatest != null &&
+        (snapshot.latestNavDate == null ||
+            snapshot.latestNavDate == historyLatest.date ||
+            _isAfterNavDate(historyLatest.date, snapshot.latestNavDate) ||
+            !_containsNavDate(snapshot.navHistory, snapshot.latestNavDate));
+    return snapshot.copyWith(
+      latestNav: useHistoryLatest ? historyLatest.unitNav : snapshot.latestNav,
+      latestNavDate: useHistoryLatest
+          ? historyLatest.date
+          : snapshot.latestNavDate,
+      dailyReturn: useHistoryLatest
+          ? historyLatest.changePct ?? snapshot.dailyReturn
+          : snapshot.dailyReturn,
+      navHistory: nextHistory,
+      holdings: snapshot.holdings.isEmpty
+          ? previous.holdings
+          : snapshot.holdings,
+      reportDate: snapshot.reportDate ?? previous.reportDate,
+      oneMonthReturn: snapshot.oneMonthReturn ?? previous.oneMonthReturn,
+      type: snapshot.type.trim().isEmpty ? previous.type : snapshot.type,
+      company: snapshot.company.trim().isEmpty
+          ? previous.company
+          : snapshot.company,
+      manager: snapshot.manager.trim().isEmpty
+          ? previous.manager
+          : snapshot.manager,
+    );
+  }
+
+  bool _containsNavDate(List<FundNavPoint> history, String? date) {
+    if (date == null || date.trim().isEmpty) {
+      return false;
+    }
+    return history.any((point) => point.date == date);
+  }
+
+  bool _isAfterNavDate(String left, String? right) {
+    if (right == null || right.trim().isEmpty) {
+      return false;
+    }
+    final leftDate = DateTime.tryParse(left);
+    final rightDate = DateTime.tryParse(right);
+    return leftDate != null && rightDate != null && leftDate.isAfter(rightDate);
+  }
+
+  List<FundNavPoint> _longerNavHistory(
+    List<FundNavPoint> fresh,
+    List<FundNavPoint> previous,
+  ) {
+    if (fresh.isEmpty) {
+      return previous;
+    }
+    if (previous.isEmpty) {
+      return fresh;
+    }
+    final freshLatest = DateTime.tryParse(fresh.last.date);
+    final previousLatest = DateTime.tryParse(previous.last.date);
+    if (freshLatest != null &&
+        previousLatest != null &&
+        freshLatest.isAtSameMomentAs(previousLatest)) {
+      return fresh.length >= previous.length ? fresh : previous;
+    }
+    if (freshLatest != null &&
+        previousLatest != null &&
+        freshLatest.isAfter(previousLatest)) {
+      return _mergeNavHistoryPoints(previous, fresh);
+    }
+    if (previousLatest != null &&
+        freshLatest != null &&
+        previousLatest.isAfter(freshLatest)) {
+      return _mergeNavHistoryPoints(fresh, previous);
+    }
+    if (fresh.length >= previous.length) {
+      return fresh;
+    }
+    return previous;
+  }
+
+  List<FundNavPoint> _mergeNavHistoryPoints(
+    List<FundNavPoint> older,
+    List<FundNavPoint> newer,
+  ) {
+    final byDate = <String, FundNavPoint>{
+      for (final point in older)
+        if (point.date.trim().isNotEmpty && point.unitNav > 0)
+          point.date: point,
+      for (final point in newer)
+        if (point.date.trim().isNotEmpty && point.unitNav > 0)
+          point.date: point,
+    };
+    return byDate.values.toList()
+      ..sort((left, right) => left.date.compareTo(right.date));
   }
 
   Future<void> refreshFundRealtime({bool silent = false}) {
@@ -1264,6 +1664,7 @@ class AppController extends ChangeNotifier {
       }
       lastStockRefreshAt = DateTime.now();
       _rebuildMainlineState();
+      await _saveCurrentStockMarketCache(sector);
       stockError = warnings.isEmpty ? null : warnings.join('\n');
     } catch (error) {
       if (_isCurrentStockRefresh(sector, requestVersion)) {
@@ -1589,7 +1990,11 @@ class AppController extends ChangeNotifier {
       briefWarnings = bundle.warnings;
       fundSnapshots = <String, FundSnapshot>{
         ...fundSnapshots,
-        ...bundle.fundSnapshots,
+        for (final entry in bundle.fundSnapshots.entries)
+          entry.key: _mergeSnapshotPreservingHistory(
+            fundSnapshots[entry.key],
+            entry.value,
+          ),
       };
       trackedFunds = fundsForRequest.map((fund) {
         final snapshot = fundSnapshots[fund.code];
@@ -1601,6 +2006,7 @@ class AppController extends ChangeNotifier {
       }
       holdingQuotes = nextHoldingQuotes;
       _rebuildMainlineState();
+      await _saveCurrentStockMarketCache(sector);
 
       final baseBrief = bundle.brief.copyWith(aiAnalysisMarkdown: '');
       if (shouldRunAi) {
@@ -1802,6 +2208,7 @@ class AppController extends ChangeNotifier {
       await store.saveTrackedFunds(trackedFunds, sector: sector);
       await store.saveFundSnapshots(fundSnapshots, sector: sector);
       await store.saveCachedBrief(latestBrief, sector: sector);
+      await _saveCurrentStockMarketCache(sector);
       if (latestBrief != null) {
         if (previousBrief != null) {
           await _archiveBriefChatSession(
@@ -2193,6 +2600,7 @@ class _WorkspaceState {
     required this.fundPositions,
     required this.mainlineSelectedFundCode,
     required this.latestBrief,
+    required this.stockMarketCache,
     required this.briefChatMessages,
     required this.briefChatSessions,
   });
@@ -2202,6 +2610,7 @@ class _WorkspaceState {
   final Map<String, FundPosition> fundPositions;
   final String? mainlineSelectedFundCode;
   final CpoBrief? latestBrief;
+  final StockMarketCache? stockMarketCache;
   final List<BriefChatMessage> briefChatMessages;
   final List<BriefChatSession> briefChatSessions;
 }

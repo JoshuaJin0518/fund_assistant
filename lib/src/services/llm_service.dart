@@ -147,7 +147,7 @@ class OpenAiCompatibleLlmService {
           <String, String>{
             'role': 'system',
             'content':
-                '你是主线基金规则结果解读器。只能基于输入的规则结论、市场状态、持仓同步性、回测摘要和交易记录解释，不要补充材料外行情、新闻、估值或收益承诺。AI 只负责把规则结果翻成小白能懂的话，不重新计算规则。',
+                '你是主线基金分析师。基于输入的规则结论、技术指标、市场状态、持仓同步性、回测摘要和交易记录进行综合分析。你可以对输入材料做深度解读和关联分析，但不能编造材料中不存在的数据、新闻或外部行情。不输出确定性收益承诺，不写建议买入/卖出。你的目标是提供比规则结论更有深度的分析洞察。',
           },
           <String, String>{
             'role': 'user',
@@ -163,6 +163,49 @@ class OpenAiCompatibleLlmService {
     return parseMainlineInterpretationResponse(
       _extractChatCompletionText(response),
       fallback: fallback,
+    );
+  }
+
+  Future<MainlineSwarmAnalysis> generateMainlineSwarmExplanation({
+    required MainlineFundSignalSnapshot snapshot,
+    required MainlineSwarmAnalysis analysis,
+    required ApiSettings settings,
+  }) async {
+    if (!settings.isReady) {
+      return analysis;
+    }
+    final endpoint = _normalizeEndpoint(settings.baseUrl);
+    final uri = Uri.parse(endpoint);
+    final response = await _postChatCompletions(
+      uri,
+      settings: settings.copyWith(enableWebSearch: false),
+      body: _applyModelCapabilityOptions(<String, dynamic>{
+        'model': settings.model,
+        'temperature': 0.1,
+        'stream': false,
+        'messages': <Map<String, String>>[
+          <String, String>{
+            'role': 'system',
+            'content':
+                '你是基金多因子蜂群分析师。基于输入的规则蜂群结果、六维因子、权重、投票、主线基金快照和ETF/板块资金数据进行综合分析。你可以分析因子间的关联性和趋势，但不能编造材料中不存在的数据。不要使用社区情绪，不要输出买入/卖出或收益承诺。你的目标是提供比因子分数更有深度的分析。',
+          },
+          <String, String>{
+            'role': 'user',
+            'content': _buildMainlineSwarmPrompt(
+              snapshot: snapshot,
+              analysis: analysis,
+            ),
+          },
+        ],
+      }, settings.copyWith(enableWebSearch: false)),
+      timeout: const Duration(seconds: 60),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(_buildModelHttpError(response));
+    }
+    return parseMainlineSwarmResponse(
+      _extractChatCompletionText(response),
+      fallback: analysis,
     );
   }
 
@@ -211,7 +254,91 @@ class OpenAiCompatibleLlmService {
       risks: stringListFromJson(json['risks']).isEmpty
           ? fallback.risks
           : stringListFromJson(json['risks']).take(4).toList(),
+      riskFactors: stringListFromJson(json['riskFactors']).isEmpty
+          ? fallback.riskFactors
+          : stringListFromJson(json['riskFactors']).take(3).toList(),
+      keyInsights: stringListFromJson(json['keyInsights']).isEmpty
+          ? fallback.keyInsights
+          : stringListFromJson(json['keyInsights']).take(3).toList(),
+      historicalContext: nonEmptyOrFallback(
+        json['historicalContext']?.toString(),
+        fallback.historicalContext,
+      ),
       updatedAtIso: DateTime.now().toIso8601String(),
+    );
+  }
+
+  @visibleForTesting
+  MainlineSwarmAnalysis parseMainlineSwarmResponse(
+    String responseText, {
+    required MainlineSwarmAnalysis fallback,
+  }) {
+    final jsonText = _extractJsonObject(responseText);
+    if (jsonText == null) {
+      final normalized = responseText.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (normalized.isEmpty) {
+        throw const FormatException('蜂群模型未返回文本');
+      }
+      return fallback.copyWith(
+        engine: 'AI增强蜂群',
+        actionBias: _truncate(normalized, 120),
+        confidence: fallback.confidence,
+      );
+    }
+    final decoded = jsonDecode(jsonText);
+    if (decoded is! Map) {
+      throw const FormatException('蜂群模型 JSON 格式错误');
+    }
+    final json = Map<String, dynamic>.from(decoded);
+    final conclusion = json['conclusion']?.toString() ?? fallback.conclusion;
+    return fallback.copyWith(
+      engine: 'AI增强蜂群',
+      conclusion:
+          (conclusion == '偏多' || conclusion == '中性' || conclusion == '偏谨慎')
+          ? conclusion
+          : fallback.conclusion,
+      actionBias: nonEmptyOrFallback(
+        json['actionBias']?.toString(),
+        fallback.actionBias,
+      ),
+      positionBias: nonEmptyOrFallback(
+        json['positionBias']?.toString(),
+        fallback.positionBias,
+      ),
+      triggerCondition: nonEmptyOrFallback(
+        json['triggerCondition']?.toString(),
+        fallback.triggerCondition,
+      ),
+      maxRisk: nonEmptyOrFallback(
+        json['maxRisk']?.toString(),
+        fallback.maxRisk,
+      ),
+      evidenceChain: nonEmptyOrFallback(
+        json['evidenceChain']?.toString(),
+        fallback.evidenceChain,
+      ),
+      confidence: (tryParseNum(json['confidence']) ?? fallback.confidence)
+          .clamp(0, 1)
+          .toDouble(),
+      deepAnalysis: nonEmptyOrFallback(
+        json['deepAnalysis']?.toString(),
+        fallback.deepAnalysis,
+      ),
+      factorInteraction: nonEmptyOrFallback(
+        json['factorInteraction']?.toString(),
+        fallback.factorInteraction,
+      ),
+      trendJudgment: nonEmptyOrFallback(
+        json['trendJudgment']?.toString(),
+        fallback.trendJudgment,
+      ),
+      votes: (json['votes'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map>()
+          .map(
+            (entry) =>
+                MainlineAgentVote.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(),
     );
   }
 
@@ -311,6 +438,15 @@ $payload
       risks: snapshot.hasFullSignal
           ? <String>[snapshot.rationale]
           : const <String>['样本不足时不要放大单次信号。'],
+      riskFactors: snapshot.hasFullSignal
+          ? <String>['风险状态为${snapshot.riskLabel}，需结合回撤和波动率综合判断。']
+          : const <String>[],
+      keyInsights: <String>[
+        '当前样本等级：${mainlineDataCapabilityLabel(snapshot.capability)}。',
+      ],
+      historicalContext: snapshot.hasFullSignal
+          ? '当前规则结论为${snapshot.conclusion}，市场状态为${mainlineMarketStateLabel(snapshot.marketState)}。详细历史对比需要AI解读后提供。'
+          : '',
       updatedAtIso: DateTime.now().toIso8601String(),
     );
   }
@@ -326,23 +462,70 @@ $payload
 
 JSON 顶层字段固定为：
 {
-  "headline": "一句话结论",
-  "summary": "80-180字小白解释",
-  "conclusion": "最终判断，若与规则冲突则以此为页面主结论",
-  "bullets": ["关键证据1", "关键证据2"],
-  "watchItems": ["下一步先看什么"],
-  "risks": ["容易误读或需要避开的风险"]
+  “headline”: “一句话结论”,
+  “summary”: “200-400字综合分析，包含对技术指标、市场状态、回测表现的深度解读”,
+  “conclusion”: “最终判断，若与规则冲突则以此为页面主结论”,
+  “bullets”: [“关键证据1”, “关键证据2”],
+  “watchItems”: [“下一步先看什么”],
+  “risks”: [“容易误读或需要避开的风险”],
+  “riskFactors”: [“综合回撤、波动率、分位等识别的复合风险信号”],
+  “keyInsights”: [“跨维度洞察，如持仓同步、板块龙头、回测胜率的关联分析”],
+  “historicalContext”: “当前指标与回测历史的对比分析，100-200字”
 }
 
 硬性要求：
-1. 只能引用输入中出现的净值、市场状态、持仓同步、回测、模拟交易，不要补外部行情、新闻或估值。
-2. 用小白能懂的话解释“高位强势/真过热/左侧/右侧”和“策略表现”，不要堆术语。
-3. conclusion 要优先表达输入里的市场状态，不要把“高位强势”重写成“趋势已经坏掉”。
-4. 不输出确定性收益承诺，不写“建议买入/卖出”。
-5. 每个数组最多4条，每条少于60个中文字符。
+1. 可以对输入中的净值、市场状态、持仓同步、回测、模拟交易做深度关联分析，但不要编造材料中不存在的数据、新闻或外部行情。
+2. 不仅翻译术语，还要解释”为什么”和”意味着什么”。用小白能懂的话解释”高位强势/真过热/左侧/右侧”和”策略表现”。
+3. conclusion 要优先表达输入里的市场状态，不要把”高位强势”重写成”趋势已经坏掉”。
+4. 不输出确定性收益承诺，不写”建议买入/卖出”。
+5. bullets、watchItems、risks 每个数组最多4条，每条少于80个中文字符。summary 200-400字。
+6. riskFactors 最多3条，每条少于100字，综合回撤、波动率、分位、回测最大回撤等识别复合风险。
+7. keyInsights 最多3条，每条少于100字，提供跨维度的关联洞察。
+8. historicalContext 100-200字，将当前指标与回测历史胜率、平均持仓天数等做对比。
 
 材料 JSON：
 $payload
+''';
+  }
+
+  String _buildMainlineSwarmPrompt({
+    required MainlineFundSignalSnapshot snapshot,
+    required MainlineSwarmAnalysis analysis,
+  }) {
+    final payload = <String, dynamic>{
+      'snapshot': snapshot.toCompactPromptJson(),
+      'swarmAnalysis': analysis.toCompactPromptJson(),
+    };
+    return '''
+请根据基金 AI 多因子蜂群材料输出严格 JSON 对象，不要 Markdown，不要代码块。
+
+JSON 顶层字段固定为：
+{
+  “conclusion”: “偏多/中性/偏谨慎”,
+  “actionBias”: “一句话行动倾向”,
+  “positionBias”: “一句话仓位倾向”,
+  “triggerCondition”: “一句话触发条件”,
+  “maxRisk”: “一句话最大风险”,
+  “evidenceChain”: “一句话证据链”,
+  “confidence”: 0.0,
+  “deepAnalysis”: “200-400字综合深度分析，整合六维因子、投票分布和ETF资金的关联分析”,
+  “factorInteraction”: “100-200字因子间关联性和矛盾分析”,
+  “trendJudgment”: “80-150字基于因子分布和投票比例的趋势判断”,
+  “votes”: [{“role”:””,”stance”:”偏多/中性/偏谨慎”,”score”:0,”reason”:””}]
+}
+
+硬性要求：
+1. conclusion 只能从 偏多 / 中性 / 偏谨慎 中选择，不能写买入或卖出。
+2. 可以对输入材料里的六维因子、权重、投票、主线规则和ETF/板块资金做深度关联分析，不要使用基金吧社区情绪。
+3. 若提到持仓共振，必须使用”今日板块龙头”口径，不要写成长期或固定板块龙头。
+4. 不要编造材料外新闻、行情、估值、收益承诺。
+5. actionBias、positionBias、triggerCondition、maxRisk、evidenceChain 每条少于100个中文字符，votes 最多7条，每条reason少于100字。
+6. deepAnalysis 200-400字，整合六维因子得分、投票分布、ETF资金流向，分析因子间的协同或矛盾关系。
+7. factorInteraction 100-200字，重点分析哪些因子相互支撑、哪些因子存在矛盾张力。
+8. trendJudgment 80-150字，基于因子分布和投票比例给出趋势方向判断。
+
+材料 JSON：
+${const JsonEncoder.withIndent('  ').convert(payload)}
 ''';
   }
 
