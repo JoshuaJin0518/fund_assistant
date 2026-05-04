@@ -55,9 +55,9 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
       fetchProfile == EtfFlowFetchProfile.mobileEnhanced;
 
   int get _firstRefreshShareHistoryBudget => _usesMobileBudget
-      ? 160
+      ? 40
       : _usesMobileEnhancedBudget
-      ? _firstRefreshShareHistoryLimit
+      ? 120
       : _firstRefreshShareHistoryLimit;
   int get _etfSubjectFetchBudget => _usesMobileBudget
       ? 0
@@ -85,9 +85,9 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
       ? _topicHistoryEnrichLimit
       : _topicHistoryEnrichLimit;
   int get _shareDisclosureThemeBudget => _usesMobileBudget
-      ? 8
+      ? 4
       : _usesMobileEnhancedBudget
-      ? _shareDisclosureThemeLimit
+      ? 6
       : _shareDisclosureThemeLimit;
   int get _etfLedSeedBudget => _usesMobileBudget
       ? 72
@@ -105,6 +105,16 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
       ? 40
       : 40;
   int get _topicMatrixMinimumBudget => _topicMatrixMinimumCount;
+  int get _shareHistoryConcurrency => _usesMobileBudget
+      ? 4
+      : _usesMobileEnhancedBudget
+      ? 6
+      : 8;
+  int get _disclosureConcurrency => _usesMobileBudget
+      ? 3
+      : _usesMobileEnhancedBudget
+      ? 4
+      : 5;
   int get _shareHistoryLookbackDays => _usesMobileBudget
       ? 35
       : _usesMobileEnhancedBudget
@@ -1055,18 +1065,21 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     final result = <String, List<_EtfSubjectTag>>{};
     var failed = 0;
     String? firstError;
-    for (final item in candidates) {
-      try {
-        final tags = await _fetchEtfSubjectTagsCached(item, now);
-        if (tags.isNotEmpty) {
-          result[item.code] = tags;
+    await _concurrentForEach(
+      candidates,
+      (item) async {
+        try {
+          final tags = await _fetchEtfSubjectTagsCached(item, now);
+          if (tags.isNotEmpty) {
+            result[item.code] = tags;
+          }
+        } catch (error) {
+          failed += 1;
+          firstError ??= _compactEndpointError(error);
         }
-      } catch (error) {
-        failed += 1;
-        firstError ??= _compactEndpointError(error);
-        continue;
-      }
-    }
+      },
+      concurrency: _shareHistoryConcurrency,
+    );
     return _EtfSubjectTagFetchResult(
       tagsByEtfCode: result,
       requestedCount: candidates.length,
@@ -2519,6 +2532,28 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     return result;
   }
 
+  /// Processes [items] in parallel with at most [concurrency] pending tasks.
+  /// Each [task] is invoked on one item; errors from tasks are silently dropped
+  /// (individual callers track failures themselves inside their task closures).
+  Future<void> _concurrentForEach<T>(
+    List<T> items,
+    Future<void> Function(T) task, {
+    required int concurrency,
+  }) async {
+    if (items.isEmpty) {
+      return;
+    }
+    var index = 0;
+    final limit = math.min(concurrency, items.length);
+    final workers = List<Future<void>>.generate(limit, (_) async {
+      while (index < items.length) {
+        final i = index++;
+        await task(items[i]);
+      }
+    });
+    await Future.wait(workers);
+  }
+
   Future<_ShareHistoryResult> _fetchFirstRefreshShareHistorySafely(
     List<EtfFlowItem> items,
     DateTime now, {
@@ -2540,18 +2575,22 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     }
     final values = <String, EtfShareHistoryFlow>{};
     final failures = <String>[];
-    for (final item in candidates) {
-      try {
-        final flow = await _fetchEtfShareHistoryFlow(item);
-        if (flow != null) {
-          values[item.code] = flow;
+    await _concurrentForEach(
+      candidates,
+      (item) async {
+        try {
+          final flow = await _fetchEtfShareHistoryFlow(item);
+          if (flow != null) {
+            values[item.code] = flow;
+          }
+        } catch (error) {
+          if (failures.length < 4) {
+            failures.add('${item.code}: ${describeError(error)}');
+          }
         }
-      } catch (error) {
-        if (failures.length < 4) {
-          failures.add('${item.code}: ${describeError(error)}');
-        }
-      }
-    }
+      },
+      concurrency: _shareHistoryConcurrency,
+    );
     final firstRefreshCount = candidates
         .where((item) => shareBaselines[item.code] == null)
         .length;
@@ -3770,18 +3809,22 @@ class EastMoneyEtfFlowRepository implements EtfFlowRepository {
     }
     final values = <String, EtfShareFlowDisclosure>{};
     final failures = <String>[];
-    for (final item in candidates) {
-      try {
-        final disclosure = await _fetchShareDisclosureCached(item.code, now);
-        if (disclosure != null && disclosure.hasData) {
-          values[item.code] = disclosure;
+    await _concurrentForEach(
+      candidates,
+      (item) async {
+        try {
+          final disclosure = await _fetchShareDisclosureCached(item.code, now);
+          if (disclosure != null && disclosure.hasData) {
+            values[item.code] = disclosure;
+          }
+        } catch (error) {
+          if (failures.length < 4) {
+            failures.add('${item.code}: ${describeError(error)}');
+          }
         }
-      } catch (error) {
-        if (failures.length < 4) {
-          failures.add('${item.code}: ${describeError(error)}');
-        }
-      }
-    }
+      },
+      concurrency: _disclosureConcurrency,
+    );
     final quality = values.isEmpty
         ? DataQuality.degraded
         : values.length < candidates.length

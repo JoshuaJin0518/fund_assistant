@@ -657,7 +657,6 @@ class AppController extends ChangeNotifier {
     if (!runAi || !apiSettings.isReady) {
       if (_etfFlowRefreshVersion == requestVersion) {
         etfFlowAiDigestState = const EtfFlowAiDigestState();
-        notifyListeners();
       }
       return;
     }

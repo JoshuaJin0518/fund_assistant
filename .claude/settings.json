@@ -6,7 +6,9 @@
       "Read(//c/Users/zouji/.claude/plans/**)",
       "Bash(echo \"test\")",
       "Bash(rm \"C:/Users/zouji/.claude/plans/test.md\")",
-      "Bash(dart --version)"
+      "Bash(dart --version)",
+      "Read(//d/Project Fund Assistant/fund_assistant/lib/src/services/**)",
+      "Bash(C:/flutter/bin/dart analyze *)"
     ]
   }
 }

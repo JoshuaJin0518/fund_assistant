@@ -2469,6 +2469,8 @@ class _EtfFlowPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final summary = controller.etfFlowSummary;
     final selectedTopic = _resolveSelectedEtfTopic(summary, selectedTopicKey);
+    final matrixSignals = summary?.matrixTopicSignals() ??
+        const <EtfTopicSignal>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -2500,7 +2502,7 @@ class _EtfFlowPage extends StatelessWidget {
           const SizedBox(height: 18),
           const _SectionLabel('题材气泡图'),
           _EtfTopicBubblePanel(
-            signals: summary.matrixTopicSignals(),
+            signals: matrixSignals,
             selectedTopicKey: selectedTopic?.key,
             onTopicSelected: onTopicSelected,
           ),
