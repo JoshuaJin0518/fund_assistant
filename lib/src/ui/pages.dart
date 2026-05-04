@@ -7740,10 +7740,10 @@ _MainlineSignalTone _mainlineToneForConclusion(String value) {
 
 Color _mainlineFactorColor(BuildContext context, double score) {
   final palette = _paletteOf(context);
-  if (score >= 66) {
+  if (score >= 70) {
     return palette.successText;
   }
-  if (score <= 45) {
+  if (score <= 48) {
     return palette.warningText;
   }
   return palette.accentStrong;

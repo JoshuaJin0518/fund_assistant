@@ -388,9 +388,9 @@ class MainlineSwarmAnalysisService {
   }
 
   double _riskDefenseScore(MainlineFundSignalSnapshot snapshot) {
-    var score = 74.0;
-    score -= ((snapshot.volatility20 ?? 1.2) * 4).clamp(0, 24);
-    score -= ((snapshot.drawdown120 ?? 8) * 0.9).clamp(0, 32);
+    var score = 50.0;
+    score -= ((snapshot.volatility20 ?? 1.2) * 3.5).clamp(0, 24);
+    score -= ((snapshot.drawdown120 ?? 8) * 1.0).clamp(0, 32);
     if (snapshot.marketState == MainlineMarketState.trueOverheated) {
       score -= 22;
     }
@@ -399,7 +399,7 @@ class MainlineSwarmAnalysisService {
     }
     if (snapshot.marketState == MainlineMarketState.trendHolding ||
         snapshot.marketState == MainlineMarketState.lowRepair) {
-      score += 7;
+      score += 8;
     }
     return score.clamp(0, 100).toDouble();
   }
@@ -495,17 +495,17 @@ class MainlineSwarmAnalysisService {
         cautiousVotes >= 4) {
       return '偏谨慎';
     }
-    if (mode == MainlineSwarmMode.hybrid && disagreement > 24) {
-      return score >= 64 ? '中性' : _stanceForScore(score);
+    if (mode == MainlineSwarmMode.hybrid && disagreement > 22) {
+      return score >= 68 ? '中性' : _stanceForScore(score);
     }
     return _stanceForScore(score);
   }
 
   String _stanceForScore(double score) {
-    if (score >= 66) {
+    if (score >= 70) {
       return '偏多';
     }
-    if (score <= 45) {
+    if (score <= 48) {
       return '偏谨慎';
     }
     return '中性';
@@ -524,7 +524,7 @@ class MainlineSwarmAnalysisService {
       case '偏谨慎':
         return '先降低进攻性，等待风险信号或资金退潮缓和。';
       default:
-        return score >= 58 ? '维持观察，等共振增强再提高动作。' : '保持中性观察，不因单项信号贸然提高动作。';
+        return score >= 62 ? '维持观察，等共振增强再提高动作。' : '保持中性观察，不因单项信号贸然提高动作。';
     }
   }
 
@@ -554,7 +554,7 @@ class MainlineSwarmAnalysisService {
       case '偏谨慎':
         return '若动量修复、回撤收敛且资金热度回升，再解除防守。';
       default:
-        return '若六维总分升破 66 或跌破 45，再调整行动级别。';
+        return '若六维总分升破 70 或跌破 48，再调整行动级别。';
     }
   }
 

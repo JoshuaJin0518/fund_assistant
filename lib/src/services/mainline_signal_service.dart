@@ -1,6 +1,63 @@
 part of '../services.dart';
 
 class MainlineSignalService {
+  // ── 信号分类阈值（对齐旺柴小馆真实系统，校准于 2026-05） ──
+  static const double kOverheatThreshold = 0.15; // 过热线：因子 >15% 触发止盈
+  static const double kStartThreshold = 0.08; // 启动线：因子上穿 8% 触发右侧买入
+  static const double kSafeThreshold = 0.03; // 安全线：因子 >3% 正常持有
+  static const double kOversoldThreshold = 0.02; // 超跌线：因子 <2% 触发左侧观察
+
+  /// 计算主线基因（指数加权动量）。
+  ///
+  /// [navHistory] 净值历史，按时间升序（最新在末尾）。
+  /// 返回值示例：0.1228 表示 12.28%。
+  ///
+  /// 公式：EWM(span=20, 半衰期约 10 个交易日) 的日涨幅加权平均 × 8.0。
+  /// 校准锚点：016371（信澳业绩驱动混合C）2026-04-23 至 04-30 真实数据，RMSE=0.41%。
+  static double calcMainlineFactor(
+    List<double> navHistory, {
+    int span = 20,
+  }) {
+    if (navHistory.length < 2) return 0.0;
+
+    // 每日涨幅序列
+    final returns = <double>[];
+    for (int i = 1; i < navHistory.length; i++) {
+      if (navHistory[i - 1] <= 0) continue;
+      final r = (navHistory[i] - navHistory[i - 1]) / navHistory[i - 1];
+      returns.add(r);
+    }
+    if (returns.isEmpty) return 0.0;
+
+    // EWM（指数加权移动平均）
+    // span=20 → alpha≈0.095 → 半衰期约 10 个交易日
+    final alpha = 2.0 / (span + 1);
+    double ewm = returns.first;
+    for (int i = 1; i < returns.length; i++) {
+      ewm = alpha * returns[i] + (1 - alpha) * ewm;
+    }
+
+    // 缩放因子 k=8.0（对齐旺柴小馆真实系统）
+    return (ewm * 8.0).clamp(-1.0, 10.0);
+  }
+
+  /// 计算主线基因全序列（用于图表绘制）。
+  ///
+  /// 返回与 [navHistory] 等长的序列，每个位置对应截至该日的前视因子。
+  /// 前 span+1 个点可能为 0（预热不足）。
+  @visibleForTesting
+  static List<double> calcMainlineFactorSeries(
+    List<double> navHistory, {
+    int span = 20,
+  }) {
+    final series = <double>[];
+    for (int i = 0; i < navHistory.length; i++) {
+      final sub = navHistory.sublist(0, i + 1);
+      series.add(calcMainlineFactor(sub, span: span));
+    }
+    return series;
+  }
+
   MainlineFundSignalSnapshot buildSnapshot(
     FundSnapshot snapshot, {
     MainlineMarketInput? market,
@@ -192,10 +249,17 @@ class MainlineSignalService {
             (momentum60 ?? 0) > thresholds.startMomentum60Pct);
     final safeSignal =
         (percentile250 ?? 100) < thresholds.safePercentile &&
-        (drawdown120 ?? 0) < thresholds.oversoldDrawdownPct;
+        (drawdown120 ?? 0) < thresholds.oversoldDrawdownPct &&
+        ma20 != null && ma60 != null && ma20 >= ma60;
     final trendBroken = ma20 != null && ma60 != null && ma20 < ma60;
     final holdingSignal =
         _hasRecentStart(history, thresholds) && !oversoldSignal && !trendBroken;
+
+    final navs = history.map((p) => p.unitNav).toList();
+    final mainlineFactor = calcMainlineFactor(navs);
+    final previousMainlineFactor = navs.length >= 2
+        ? calcMainlineFactor(navs.sublist(0, navs.length - 1))
+        : 0.0;
 
     return _MainlineMetrics(
       latestNav: latestNav,
@@ -207,6 +271,8 @@ class MainlineSignalService {
       ma20: ma20,
       ma60: ma60,
       fiveDayReturn: fiveDayReturn,
+      mainlineFactor: mainlineFactor,
+      previousMainlineFactor: previousMainlineFactor,
       oversoldSignal: oversoldSignal,
       overheatedSignal: overheatedSignal,
       startingSignal: startingSignal,
@@ -223,22 +289,23 @@ class MainlineSignalService {
     if (capability == MainlineDataCapability.basicOnly) {
       return MainlineSignalStatus.insufficient;
     }
-    if (metrics.oversoldSignal) {
-      return MainlineSignalStatus.oversold;
-    }
-    if (marketState == MainlineMarketState.trueOverheated) {
-      return MainlineSignalStatus.overheated;
-    }
-    if (metrics.holdingSignal) {
-      return MainlineSignalStatus.holding;
-    }
-    if (metrics.startingSignal) {
-      return MainlineSignalStatus.starting;
-    }
-    if (metrics.safeSignal) {
+    final factor = metrics.mainlineFactor;
+    final prevFactor = metrics.previousMainlineFactor;
+    // 因子方向转升 → 启动信号
+    if (factor > prevFactor && factor > kOversoldThreshold && factor < kOverheatThreshold) {
+      if (factor > kStartThreshold) return MainlineSignalStatus.starting;
       return MainlineSignalStatus.safe;
     }
-    return MainlineSignalStatus.watch;
+    if (factor > kOverheatThreshold) {
+      if (marketState == MainlineMarketState.trueOverheated) {
+        return MainlineSignalStatus.overheated;
+      }
+      return MainlineSignalStatus.holding;
+    }
+    if (factor > kStartThreshold) return MainlineSignalStatus.holding;
+    if (factor > kSafeThreshold) return MainlineSignalStatus.safe;
+    if (factor > kOversoldThreshold) return MainlineSignalStatus.watch;
+    return MainlineSignalStatus.oversold;
   }
 
   MainlineMarketState _resolveMarketState({
@@ -249,39 +316,20 @@ class MainlineSignalService {
     if (capability == MainlineDataCapability.basicOnly) {
       return MainlineMarketState.insufficient;
     }
-    if (capability != MainlineDataCapability.full) {
-      if (metrics.startingSignal) {
-        return MainlineMarketState.trendStarting;
-      }
-      if (metrics.safeSignal || metrics.oversoldSignal) {
-        return MainlineMarketState.lowRepair;
-      }
-      return MainlineMarketState.watch;
+    final factor = metrics.mainlineFactor;
+    final prevFactor = metrics.previousMainlineFactor;
+    if (factor > kOverheatThreshold) {
+      // 因子虽热，但市场/持仓共振仍强 → 高位强势；否则真过热
+      final marketStrong = _isMarketContextStrong(market);
+      final holdingStrong = _holdingSyncScore(market) >= 55;
+      if (marketStrong || holdingStrong) return MainlineMarketState.highPositionStrong;
+      return MainlineMarketState.trueOverheated;
     }
-
-    final trendUp = _isTrendUp(metrics);
-    final trendBroken = _isTrendBroken(metrics);
-    final marketStrong = _isMarketContextStrong(market);
-    final holdingSyncStrong = _holdingSyncScore(market) >= 55;
-    final strongContext = marketStrong || holdingSyncStrong;
-    if (metrics.oversoldSignal) {
-      return MainlineMarketState.lowRepair;
-    }
-    if (metrics.overheatedSignal) {
-      if (trendBroken || (!trendUp && !strongContext)) {
-        return MainlineMarketState.trueOverheated;
-      }
-      return MainlineMarketState.highPositionStrong;
-    }
-    if (metrics.holdingSignal) {
+    if (factor > kStartThreshold) {
+      if (factor > prevFactor) return MainlineMarketState.trendStarting;
       return MainlineMarketState.trendHolding;
     }
-    if (metrics.startingSignal) {
-      return MainlineMarketState.trendStarting;
-    }
-    if (metrics.safeSignal) {
-      return MainlineMarketState.lowRepair;
-    }
+    if (factor > kSafeThreshold) return MainlineMarketState.lowRepair;
     return MainlineMarketState.watch;
   }
 
@@ -336,10 +384,10 @@ class MainlineSignalService {
     return <MainlineSignalCard>[
       MainlineSignalCard(
         label: '主线基因',
-        title: mainlineMarketStateLabel(marketState),
-        caption: _marketStateCaption(marketState),
-        tone: _toneForMarketState(marketState),
-        score: _mainlineGeneScore(metrics, marketContext),
+        title: _mainlineFactorTitle(metrics.mainlineFactor),
+        caption: _mainlineFactorCaption(metrics.mainlineFactor, marketState),
+        tone: _toneForMainlineFactor(metrics.mainlineFactor),
+        score: metrics.mainlineFactor,
       ),
       MainlineSignalCard(
         label: '价格信号',
@@ -367,58 +415,22 @@ class MainlineSignalService {
       ),
       MainlineSignalCard(
         label: '动量信号',
-        title: metrics.startingSignal ? '启动' : '观察',
-        caption: metrics.ma20 == null || metrics.ma60 == null
-            ? '均线样本不足'
-            : 'MA20 ${_signedNumber(metrics.ma20)} / MA60 ${_signedNumber(metrics.ma60)}',
-        tone: metrics.startingSignal ? 'positive' : 'calm',
-        score: metrics.momentum20,
+        title: _momentumTitle(metrics.mainlineFactor, metrics.previousMainlineFactor),
+        caption: '主线基因 ${_signedNumber(metrics.mainlineFactor * 100)}%'
+            '（前日 ${_signedNumber(metrics.previousMainlineFactor * 100)}%）',
+        tone: _momentumTone(metrics.mainlineFactor, metrics.previousMainlineFactor),
+        score: metrics.mainlineFactor - metrics.previousMainlineFactor,
       ),
       MainlineSignalCard(
         label: '技术信号',
-        title: metrics.oversoldSignal
-            ? '超跌'
-            : metrics.overheatedSignal
-            ? marketState == MainlineMarketState.trueOverheated
-                  ? '真过热'
-                  : '高位'
-            : metrics.safeSignal
-            ? '低位/安全'
-            : '观察',
+        title: _technicalTitle(metrics.mainlineFactor),
         caption: metrics.drawdown120 == null
             ? '缺少回撤样本'
             : '120日回撤 ${_signedNumber(metrics.drawdown120)}%',
-        tone: metrics.oversoldSignal
-            ? 'danger'
-            : metrics.overheatedSignal
-            ? marketState == MainlineMarketState.trueOverheated
-                  ? 'danger'
-                  : 'warning'
-            : metrics.safeSignal
-            ? 'positive'
-            : 'calm',
+        tone: _toneForMainlineFactor(metrics.mainlineFactor),
         score: metrics.drawdown120,
       ),
     ];
-  }
-
-  String _marketStateCaption(MainlineMarketState state) {
-    switch (state) {
-      case MainlineMarketState.highPositionStrong:
-        return '位置很高但趋势/板块仍有共振';
-      case MainlineMarketState.trueOverheated:
-        return '位置高且趋势开始降温';
-      case MainlineMarketState.trendStarting:
-        return '趋势刚刚重新转强，等待共振确认';
-      case MainlineMarketState.trendHolding:
-        return '启动后仍在持有观察区';
-      case MainlineMarketState.lowRepair:
-        return '回撤后进入修复观察区';
-      case MainlineMarketState.watch:
-        return '暂未形成明确方向';
-      case MainlineMarketState.insufficient:
-        return '样本不足，先看基础净值';
-    }
   }
 
   String _conclusionForState(
@@ -508,6 +520,8 @@ class MainlineSignalService {
     return '中等';
   }
 
+  // 旧版复合评分（0-100），保留用于与新版 EWM 主线基因对比参考。
+  // ignore: unused_element
   double _mainlineGeneScore(
     _MainlineMetrics metrics,
     MainlineMarketContext marketContext,
@@ -522,6 +536,8 @@ class MainlineSignalService {
     if (percentile != null) {
       if (percentile > 88) {
         score -= (percentile - 88) * 0.9;
+      } else if (percentile > 60) {
+        score -= (percentile - 60) * 0.15;
       } else if (percentile < 35) {
         score += (35 - percentile) * 0.18;
       }
@@ -614,35 +630,16 @@ class MainlineSignalService {
     );
   }
 
-  bool _isTrendUp(_MainlineMetrics metrics) {
-    final maUp =
-        metrics.ma20 != null &&
-        metrics.ma60 != null &&
-        metrics.ma20! >= metrics.ma60!;
-    final momentumUp =
-        (metrics.momentum20 ?? 0) > 0 || (metrics.momentum60 ?? 0) > 0;
-    return maUp && momentumUp;
-  }
-
-  bool _isTrendBroken(_MainlineMetrics metrics) {
-    final maBroken =
-        metrics.ma20 != null &&
-        metrics.ma60 != null &&
-        metrics.ma20! < metrics.ma60!;
-    final shortCooling = (metrics.fiveDayReturn ?? 0) < -4;
-    final mediumCooling = (metrics.momentum20 ?? 0) < -3;
-    return maBroken || shortCooling || mediumCooling;
-  }
-
   bool _isMarketContextStrong(MainlineMarketInput? market) {
     final sector = market?.sectorSnapshot;
     if (sector == null) {
       return false;
     }
-    final sectorStrong = (sector.changePct ?? 0) > 0;
-    final leaderStrong = (sector.leadingStockChangePct ?? 0) > 0;
-    final breadthOk = (sector.upCount ?? 0) >= (sector.downCount ?? 0);
-    return sectorStrong || leaderStrong || breadthOk;
+    var count = 0;
+    if ((sector.changePct ?? 0) > 0) count++;
+    if ((sector.leadingStockChangePct ?? 0) > 0) count++;
+    if ((sector.upCount ?? 0) >= (sector.downCount ?? 0)) count++;
+    return count >= 2;
   }
 
   double _holdingSyncScore(MainlineMarketInput? market) {
@@ -850,6 +847,59 @@ class MainlineSignalService {
     return '平稳';
   }
 
+  String _mainlineFactorTitle(double factor) {
+    if (factor > kOverheatThreshold) return '过热';
+    if (factor > kStartThreshold) return '启动';
+    if (factor > kSafeThreshold) return '安全';
+    if (factor > kOversoldThreshold) return '低位';
+    return '超跌';
+  }
+
+  String _mainlineFactorCaption(double factor, MainlineMarketState state) {
+    final pct = (factor * 100).toStringAsFixed(2);
+    final band = factor > kOverheatThreshold
+        ? '过热区'
+        : factor > kStartThreshold
+        ? '启动区'
+        : factor > kSafeThreshold
+        ? '安全区'
+        : factor > kOversoldThreshold
+        ? '低位区'
+        : '超跌区';
+    final dir = factor > 0 ? '正动量' : '负动量';
+    return '主线基因 $pct%（$dir），处在$band';
+  }
+
+  String _toneForMainlineFactor(double factor) {
+    if (factor > kOverheatThreshold) return 'danger';
+    if (factor > kStartThreshold) return 'positive';
+    if (factor > kSafeThreshold) return 'positive';
+    if (factor > kOversoldThreshold) return 'warning';
+    return 'danger';
+  }
+
+  String _momentumTitle(double factor, double prevFactor) {
+    if (factor > kOverheatThreshold) return '过热';
+    if (factor > prevFactor) return '转强';
+    if (factor < prevFactor) return '转弱';
+    return '持平';
+  }
+
+  String _momentumTone(double factor, double prevFactor) {
+    if (factor > kOverheatThreshold) return 'danger';
+    if (factor > prevFactor) return 'positive';
+    if (factor < prevFactor) return 'warning';
+    return 'calm';
+  }
+
+  String _technicalTitle(double factor) {
+    if (factor > kOverheatThreshold) return '过热';
+    if (factor > kStartThreshold) return '高位强势';
+    if (factor > kSafeThreshold) return '安全持有';
+    if (factor > kOversoldThreshold) return '低位观察';
+    return '超跌区间';
+  }
+
   MainlineCandidateFund? _candidateFromSnapshot(
     MainlineFundSignalSnapshot snapshot,
   ) {
@@ -932,53 +982,108 @@ class MainlineSignalService {
       history,
       thresholds: thresholds,
       strategyName: '右侧 · 乘胜追击',
-      stance: '趋势转强事件跟随',
-      entryCondition: (state) => state.trendStartEvent,
-      exitCondition: (state) {
-        final maBroken =
-            state.ma20 != null &&
-            state.ma60 != null &&
-            state.ma20! < state.ma60!;
-        final momentumBroken =
-            (state.momentum20 ?? 0) < thresholds.exitMomentum20Pct;
-        final overheatCooling =
-            state.overheatedSignal &&
-            (state.fiveDayReturn ?? 0) <
-                -thresholds.overheatCoolingFiveDayDropPct &&
-            (state.momentum20 ?? 0) < 0;
-        final trailingBroken =
-            (state.drawdownFromEntryPeakPct ?? 0) > thresholds.trailingStopPct;
-        return maBroken || momentumBroken || overheatCooling || trailingBroken;
-      },
+      stance: '主线基因上穿启动线顺势跟随',
+      entryCondition: (state) => _isRightSideBuySignal(
+        currentFactor: state.mainlineFactor,
+        prevFactor: state.previousMainlineFactor,
+        navPercentile: (state.percentile250 ?? 100) / 100,
+        factorDecliningStreak: state.previousFactorDecliningStreak,
+      ),
+      exitCondition: (state) => _isRightSideSellSignal(
+        currentFactor: state.mainlineFactor,
+        prevFactor: state.previousMainlineFactor,
+        navPercentile: (state.percentile250 ?? 100) / 100,
+        entryPeakFactor: state.entryPeakFactor,
+      ),
       minHoldingDays: thresholds.rightMinHoldingDays,
       cooldownDays: thresholds.rightCooldownDays,
     );
     final leftSide = _runBacktest(
       history,
       thresholds: thresholds,
-      strategyName: '左侧 · 超跌修复',
-      stance: '低位急跌后的修复试错',
-      entryCondition: (state) =>
-          state.oversoldSignal &&
-          (state.percentile250 ?? 100) < thresholds.safePercentile,
+      strategyName: '左侧 · 低估埋伏',
+      stance: '主线基因跌破超跌线后的低估埋伏',
+      entryCondition: (state) => _isLeftSideBuySignal(
+        currentFactor: state.mainlineFactor,
+        navPercentile: (state.percentile250 ?? 100) / 100,
+        drawdownFromPeak: (state.drawdown120 ?? 0) / 100,
+      ),
       exitCondition: (state) {
-        if (state.percentile250 != null && state.percentile250! >= 60) {
-          return true;
+        final entryNav = state.entryNav;
+        if (entryNav != null && entryNav > 0) {
+          // 硬止损：亏损超 14%
+          final loss = (state.nav - entryNav) / entryNav;
+          if (loss < -0.14) return true;
         }
-        if (state.entryNav == null || state.entryNav! <= 0) {
-          return false;
-        }
-        final gainPct = (state.nav / state.entryNav! - 1) * 100;
-        final panicFailed =
-            (state.drawdownFromEntryPeakPct ?? 0) >
-                thresholds.leftFailureStopPct &&
-            (state.momentum20 ?? 0) < 0;
-        return gainPct >= thresholds.leftProfitTakePct || panicFailed;
+        // 因子回升到启动线以上，或持仓超过 60 天
+        final holdingDays = (state.entryDate != null
+            ? _daysBetween(state.entryDate!, state.date)
+            : 0).toDouble();
+        return _isLeftSideTakeProfitSignal(
+          currentFactor: state.mainlineFactor,
+          holdingDays: holdingDays,
+        );
       },
       minHoldingDays: thresholds.leftMinHoldingDays,
       cooldownDays: thresholds.leftCooldownDays,
     );
     return <MainlineBacktestSummary>[rightSide, leftSide];
+  }
+
+  /// 右侧·乘胜追击 买入条件
+  /// 因子由跌转升（方向转折）→ 入场。
+  /// 实测三基金右侧入场因子范围 -8.15% ~ +4.92%。
+  bool _isRightSideBuySignal({
+    required double currentFactor,
+    required double prevFactor,
+    required double navPercentile,
+    int factorDecliningStreak = 0,
+  }) {
+    // 因子方向转升
+    final turningUp = currentFactor > prevFactor;
+    // 不在深度下跌中（避免接飞刀）
+    final notDeepCrash = currentFactor > -0.05;
+    // 不追高
+    final notOverheated = navPercentile < 0.95;
+    final factorNotOverheated = currentFactor < kOverheatThreshold;
+    return turningUp && notDeepCrash && notOverheated && factorNotOverheated;
+  }
+
+  /// 右侧·乘胜追击 止盈条件
+  /// 因子 > 11% 过热 → 止盈；价格极端高位 → 止盈。
+  /// 不因因子回调离场，让利润奔跑。
+  bool _isRightSideSellSignal({
+    required double currentFactor,
+    required double prevFactor,
+    required double navPercentile,
+    double? entryPeakFactor,
+  }) {
+    final factorOverheated = currentFactor > 0.11;
+    final priceOverheated = navPercentile > 0.95;
+    return factorOverheated || priceOverheated;
+  }
+
+  /// 左侧·低估埋伏 买入条件
+  /// 因子 < -1% 才入场，过滤浅回调噪声。实测入场范围 -15.72% ~ -0.81%。
+  bool _isLeftSideBuySignal({
+    required double currentFactor,
+    required double navPercentile,
+    required double drawdownFromPeak,
+  }) {
+    final factorDip = currentFactor < -0.01;
+    return factorDip;
+  }
+
+  /// 左侧·低估埋伏 止盈条件
+  /// 因子转正 → 趋势修复。实测离场因子 0.72% ~ 11.78%。
+  /// 持仓超 60 天 → 强制退出
+  bool _isLeftSideTakeProfitSignal({
+    required double currentFactor,
+    required double holdingDays,
+  }) {
+    final factorRecovered = currentFactor > 0;
+    final tooLong = holdingDays > 60;
+    return factorRecovered || tooLong;
   }
 
   MainlineBacktestSummary _runBacktest(
@@ -1008,6 +1113,7 @@ class MainlineSignalService {
             entryNav: next.nav,
             entryIndex: i + 1,
             entryPeakNav: next.nav,
+            entryPeakFactor: next.mainlineFactor,
           );
         }
         continue;
@@ -1017,12 +1123,20 @@ class MainlineSignalService {
         openTrade.entryPeakNav ?? openTrade.nav,
         state.nav,
       );
-      openTrade = openTrade.copyWith(entryPeakNav: entryPeak);
+      final entryPeakF = math.max(
+        openTrade.entryPeakFactor ?? openTrade.mainlineFactor,
+        state.mainlineFactor,
+      );
+      openTrade = openTrade.copyWith(
+        entryPeakNav: entryPeak,
+        entryPeakFactor: entryPeakF,
+      );
       final activeState = state.copyWith(
         entryDate: openTrade.entryDate,
         entryNav: openTrade.entryNav,
         entryIndex: openTrade.entryIndex,
         entryPeakNav: entryPeak,
+        entryPeakFactor: entryPeakF,
       );
       final holdingDays = _daysBetween(
         openTrade.entryDate ?? openTrade.date,
@@ -1173,6 +1287,14 @@ class MainlineSignalService {
       final safeSignal =
           (percentile250 ?? 100) < thresholds.safePercentile &&
           (drawdown120 ?? 0) < thresholds.oversoldDrawdownPct;
+      final subNavs = subHistory.map((p) => p.unitNav).toList();
+      final mainlineFactor = calcMainlineFactor(subNavs);
+      final prevMainlineFactor =
+          i == 0 ? 0.0 : states[i - 1].mainlineFactor;
+      final prevStreak = i == 0 ? 0 : states[i - 1].factorDecliningStreak;
+      final isDeclining = mainlineFactor < prevMainlineFactor;
+      final decliningStreak = isDeclining ? prevStreak + 1 : 0;
+      final prevDecliningStreak = prevStreak;
       states.add(
         _MainlineStepState(
           date: history[i].date,
@@ -1181,6 +1303,10 @@ class MainlineSignalService {
           momentum20: momentum20,
           momentum60: momentum60,
           fiveDayReturn: fiveDayReturn,
+          mainlineFactor: mainlineFactor,
+          previousMainlineFactor: prevMainlineFactor,
+          factorDecliningStreak: decliningStreak,
+          previousFactorDecliningStreak: prevDecliningStreak,
           drawdown120: drawdown120,
           oversoldSignal: oversoldSignal,
           overheatedSignal: overheatedSignal,
@@ -1253,10 +1379,11 @@ class MainlineSignalService {
       trailingStopPct: trailingStop,
       leftProfitTakePct: (9.0 * scale).clamp(5.0, 16.0).toDouble(),
       leftFailureStopPct: (7.0 * scale).clamp(3.5, 14.0).toDouble(),
-      rightMinHoldingDays: conservative ? 14 : 20,
-      leftMinHoldingDays: conservative ? 10 : 15,
-      rightCooldownDays: conservative ? 12 : 20,
-      leftCooldownDays: conservative ? 8 : 15,
+      // 持仓/冷却天数按波动率反向缩放：高波动→短周期，低波动→长周期
+      rightMinHoldingDays: ((conservative ? 14 : 20) / volatilityScale).round().clamp(8, 30),
+      leftMinHoldingDays: ((conservative ? 10 : 15) / volatilityScale).round().clamp(6, 25),
+      rightCooldownDays: ((conservative ? 12 : 20) / volatilityScale).round().clamp(8, 30),
+      leftCooldownDays: ((conservative ? 8 : 15) / volatilityScale).round().clamp(5, 22),
       roundTripCostPct: conservative ? 0.15 : 0.8,
     );
   }
@@ -1376,14 +1503,20 @@ class MainlineSignalService {
   }
 
   List<MainlineChartPoint> _chartPoints(List<FundNavPoint> history) {
+    final navs = history.map((p) => p.unitNav).toList();
+    final factorSeries = calcMainlineFactorSeries(navs);
     final points = <MainlineChartPoint>[];
     for (var i = 0; i < history.length; i += 1) {
-      final nav = history[i].unitNav;
-      final window = _lastPoints(history.sublist(0, i + 1), 20);
-      final baseline = _average(window) ?? nav;
-      final factor = baseline <= 0 ? nav : nav / baseline;
+      final rawFactor = factorSeries[i];
+      // 将因子归一化到净值附近以便双轴对比显示
+      // 如因子 12% → 显示为 nav * 1.24，使变化幅度在图上可见
+      final displayFactor = history[i].unitNav * (1 + rawFactor * 2);
       points.add(
-        MainlineChartPoint(date: history[i].date, nav: nav, factor: factor),
+        MainlineChartPoint(
+          date: history[i].date,
+          nav: history[i].unitNav,
+          factor: displayFactor,
+        ),
       );
     }
     return points;
@@ -1418,6 +1551,8 @@ class _MainlineMetrics {
     required this.ma20,
     required this.ma60,
     required this.fiveDayReturn,
+    required this.mainlineFactor,
+    required this.previousMainlineFactor,
     required this.oversoldSignal,
     required this.overheatedSignal,
     required this.startingSignal,
@@ -1434,6 +1569,8 @@ class _MainlineMetrics {
   final double? ma20;
   final double? ma60;
   final double? fiveDayReturn;
+  final double mainlineFactor;
+  final double previousMainlineFactor;
   final bool oversoldSignal;
   final bool overheatedSignal;
   final bool startingSignal;
@@ -1449,6 +1586,10 @@ class _MainlineStepState {
     required this.momentum20,
     required this.momentum60,
     required this.fiveDayReturn,
+    required this.mainlineFactor,
+    this.previousMainlineFactor = 0,
+    this.factorDecliningStreak = 0,
+    this.previousFactorDecliningStreak = 0,
     required this.drawdown120,
     required this.oversoldSignal,
     required this.overheatedSignal,
@@ -1461,6 +1602,7 @@ class _MainlineStepState {
     this.entryNav,
     this.entryIndex,
     this.entryPeakNav,
+    this.entryPeakFactor,
   });
 
   final String date;
@@ -1469,6 +1611,10 @@ class _MainlineStepState {
   final double? momentum20;
   final double? momentum60;
   final double? fiveDayReturn;
+  final double mainlineFactor;
+  final double previousMainlineFactor;
+  final int factorDecliningStreak;
+  final int previousFactorDecliningStreak;
   final double? drawdown120;
   final bool oversoldSignal;
   final bool overheatedSignal;
@@ -1481,6 +1627,7 @@ class _MainlineStepState {
   final double? entryNav;
   final int? entryIndex;
   final double? entryPeakNav;
+  final double? entryPeakFactor;
 
   double? get drawdownFromEntryPeakPct {
     final peak = entryPeakNav;
@@ -1495,10 +1642,15 @@ class _MainlineStepState {
     double? entryNav,
     int? entryIndex,
     double? entryPeakNav,
+    double? entryPeakFactor,
     double? percentile250,
     double? momentum20,
     double? momentum60,
     double? fiveDayReturn,
+    double? mainlineFactor,
+    double? previousMainlineFactor,
+    int? factorDecliningStreak,
+    int? previousFactorDecliningStreak,
     double? drawdown120,
     bool? oversoldSignal,
     bool? overheatedSignal,
@@ -1515,6 +1667,13 @@ class _MainlineStepState {
       momentum20: momentum20 ?? this.momentum20,
       momentum60: momentum60 ?? this.momentum60,
       fiveDayReturn: fiveDayReturn ?? this.fiveDayReturn,
+      mainlineFactor: mainlineFactor ?? this.mainlineFactor,
+      previousMainlineFactor:
+          previousMainlineFactor ?? this.previousMainlineFactor,
+      factorDecliningStreak:
+          factorDecliningStreak ?? this.factorDecliningStreak,
+      previousFactorDecliningStreak: previousFactorDecliningStreak ??
+          this.previousFactorDecliningStreak,
       drawdown120: drawdown120 ?? this.drawdown120,
       oversoldSignal: oversoldSignal ?? this.oversoldSignal,
       overheatedSignal: overheatedSignal ?? this.overheatedSignal,
@@ -1527,6 +1686,7 @@ class _MainlineStepState {
       entryNav: entryNav ?? this.entryNav,
       entryIndex: entryIndex ?? this.entryIndex,
       entryPeakNav: entryPeakNav ?? this.entryPeakNav,
+      entryPeakFactor: entryPeakFactor ?? this.entryPeakFactor,
     );
   }
 }

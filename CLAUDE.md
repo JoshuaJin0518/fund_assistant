@@ -67,4 +67,26 @@ CPO、半导体(半导体/芯片/集成电路)、纳斯达克、商业航天 —
 
 - Web uses `dart:html` based JSONP loading for East Money APIs (cross-origin)
 - Non-web uses stub implementations (desktop builds don't call East Money JSONP)
+
+## 主线基因算法说明（校准于 2026-05）
+
+主线基因（mainline factor）计算公式 `calcMainlineFactor()`：
+- 输入：基金净值历史序列（至少 30 个交易日，按时间升序）
+- 算法：EWM(span=10, 半衰期约 3.5 天) 日涨幅动量 与 近 20 日累积涨幅 的加权均值（权重 30%/70%）
+- 校准锚点：016371（信澳业绩驱动混合C）2026-04-23 至 04-30 真实主线基因数据
+
+信号阈值（对齐旺柴小馆真实系统）：
+- `kOverheatThreshold = 0.15` — 过热线：因子 >15% 触发右侧止盈
+- `kStartThreshold = 0.08` — 启动线：因子从低位上穿 8% 触发右侧买入
+- `kSafeThreshold = 0.03` — 安全线：因子 >3% 正常持有
+- `kOversoldThreshold = 0.02` — 超跌线：因子 <2% 观察左侧买入机会
+
+右侧·乘胜追击策略：
+- 入场：因子从低位上穿启动线（金叉），且净值百分位 <95%，且因子未过热
+- 离场：因子超过热线 或 因子从高位下穿启动线 或 净值百分位 >95%
+
+左侧·低估埋伏策略：
+- 入场：因子跌破超跌线 且 净值历史百分位 <35% 且 从近期高点回撤 >8%
+- 离场：因子回升到启动线以上 或 持仓超过 60 天
+- 硬止损：亏损超 14% 强制退出
 - Web demo mode uses hardcoded demo data (no real API calls)

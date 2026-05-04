@@ -8,7 +8,20 @@
       "Bash(rm \"C:/Users/zouji/.claude/plans/test.md\")",
       "Bash(dart --version)",
       "Read(//d/Project Fund Assistant/fund_assistant/lib/src/services/**)",
-      "Bash(C:/flutter/bin/dart analyze *)"
+      "Bash(C:/flutter/bin/dart analyze *)",
+      "Read(//d/Downloads/**)",
+      "Bash(C:/flutter/bin/flutter.bat analyze *)",
+      "Bash(C:/flutter/bin/flutter analyze *)",
+      "Bash(C:/flutter/bin/flutter.bat --version)",
+      "Bash(C:/flutter/bin/flutter.bat test *)",
+      "Bash(git stash *)",
+      "Bash(curl -s 'https://api.fund.eastmoney.com/f10/lsjz?callback=jQuery&fundCode=016371&pageIndex=1&pageSize=60&startDate=2026-03-01&endDate=2026-05-04' -H 'Referer: https://fundf10.eastmoney.com/jjjz_016371.html')",
+      "Bash(curl -s 'https://api.fund.eastmoney.com/f10/lsjz?callback=jQuery&fundCode=016371&pageIndex=1&pageSize=60&startDate=2026-01-01&endDate=2026-05-04' -H 'Referer: https://fundf10.eastmoney.com/jjjz_016371.html')",
+      "Bash(curl -s 'https://api.fund.eastmoney.com/f10/lsjz?callback=jQuery&fundCode=016371&pageIndex=__TRACKED_VAR__&pageSize=20&startDate=2026-01-01&endDate=2026-05-04' -H 'Referer: https://fundf10.eastmoney.com/jjjz_016371.html')",
+      "Bash(C:/flutter/bin/dart.bat run *)",
+      "Bash(curl -s 'https://api.fund.eastmoney.com/f10/lsjz?callback=jQuery&fundCode=016371&pageIndex=__TRACKED_VAR__&pageSize=20&startDate=2025-01-01&endDate=2026-05-04' -H 'Referer: https://fundf10.eastmoney.com/jjjz_016371.html')",
+      "Read(//tmp/**)",
+      "Bash(echo \"\")"
     ]
   }
 }
