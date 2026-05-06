@@ -559,7 +559,7 @@ class EastMoneyFundRepository implements FundRepository {
       final date = DateTime.fromMillisecondsSinceEpoch(
         x.toInt(),
         isUtc: true,
-      ).toIso8601String().split('T').first;
+      ).add(const Duration(hours: 8)).toIso8601String().split('T').first;
       points.add(
         FundNavPoint(
           date: date,

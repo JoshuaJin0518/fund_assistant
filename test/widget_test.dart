@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File;
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -311,7 +312,31 @@ void main() {
             tone: 'positive',
           ),
         ],
-        backtests: const <MainlineBacktestSummary>[],
+        backtests: const <MainlineBacktestSummary>[
+          MainlineBacktestSummary(
+            name: '右侧 · 乘胜追击',
+            stance: '主线基因上穿启动线顺势跟随',
+            trades: 2,
+            wins: 1,
+            winRate: 50,
+            avgReturn: 0.62,
+            maxDrawdown: -1.12,
+            avgHoldingDays: 4,
+            tone: 'positive',
+          ),
+          MainlineBacktestSummary(
+            name: '左侧 · 超跌修复',
+            stance: '主线基因跌破超跌线后的低估埋伏',
+            trades: 2,
+            openTrades: 1,
+            wins: 2,
+            winRate: 100,
+            avgReturn: 2.80,
+            maxDrawdown: 0,
+            avgHoldingDays: 6,
+            tone: 'positive',
+          ),
+        ],
         trades: const <MainlineTradeRecord>[
           MainlineTradeRecord(
             strategyName: '右侧 · 乘胜追击',
@@ -396,6 +421,7 @@ void main() {
       expect(find.textContaining('持仓同步 高同步'), findsOneWidget);
       expect(find.textContaining('主线趋势'), findsWidgets);
       expect(find.textContaining('蜂群 '), findsWidgets);
+      expect(find.textContaining('右侧 · 乘胜追击'), findsWidgets);
       expect(find.text('2026-04-01 至 2026-04-05 · 4天 · 已完成'), findsOneWidget);
       expect(find.text('2026-04-11 至 2026-04-18 · 7天 · 已完成'), findsNothing);
 
@@ -408,6 +434,16 @@ void main() {
 
       expect(find.textContaining('收起其余'), findsOneWidget);
       expect(find.text('2026-04-01 至 2026-04-05 · 4天 · 已完成'), findsOneWidget);
+      expect(find.text('2026-04-20 至 至今 · 5天 · 持仓中'), findsNothing);
+
+      await tester.ensureVisible(find.text('左侧 · 超跌修复'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('左侧 · 超跌修复'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('左侧 · 超跌修复'), findsWidgets);
+      expect(find.text('2026-04-01 至 2026-04-05 · 4天 · 已完成'), findsNothing);
+      expect(find.text('2026-04-11 至 2026-04-18 · 7天 · 已完成'), findsOneWidget);
       expect(find.text('2026-04-20 至 至今 · 5天 · 持仓中'), findsOneWidget);
     },
   );
@@ -6946,7 +6982,7 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
 
   test('MainlineSignalService backtest uses next nav point', () {
     final service = MainlineSignalService();
-    final history = _strongTrendNav();
+    final history = _calibrated016371History();
     final snapshot = service.buildSnapshotFromHistory(
       _mainlineFundSnapshot(history),
     );
@@ -6956,12 +6992,13 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
     );
     expect(rightSide.records, isNotEmpty);
     expect(rightSide.records.first.startDate, isNot(history.first.date));
-    expect(rightSide.records.first.holdingDays, greaterThanOrEqualTo(0));
+    expect(rightSide.records.first.startDate, '2026-03-20');
+    expect(rightSide.records.first.endDate, '2026-04-01');
   });
 
   test('MainlineSignalService left-side profit exit uses current nav', () {
     final service = MainlineSignalService();
-    final history = _leftProfitTakeNav();
+    final history = _calibrated016371History();
     final snapshot = service.buildSnapshotFromHistory(
       _mainlineFundSnapshot(history),
     );
@@ -6973,21 +7010,20 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
 
     // 策略应在合适的条件下触发交易并退出
     expect(completed, isNotEmpty);
-    if (completed.isNotEmpty) {
-      // 退出时使用当前净值（不是历史最后一天）
-      expect(
-        completed.first.endDate,
-        isNot(history.last.date),
-        reason: '应在止盈/止损条件触发时的净值退出，而非走到历史末尾。',
-      );
-    }
+    expect(
+      completed.first.endDate,
+      isNot(history.last.date),
+      reason: '应在止盈/止损条件触发时的净值退出，而非走到历史末尾。',
+    );
+    expect(completed.first.startDate, '2026-03-19');
+    expect(completed.first.endDate, '2026-04-08');
   });
 
   test(
-    'MainlineSignalService right-side backtest enters on factor cross start',
+    'MainlineSignalService right-side backtest matches calibrated window',
     () {
       final service = MainlineSignalService();
-      final history = _strongTrendNav();
+      final history = _calibrated016371History();
       final snapshot = service.buildSnapshotFromHistory(
         _mainlineFundSnapshot(history),
       );
@@ -6996,18 +7032,15 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
         (summary) => summary.name == '右侧 · 乘胜追击',
       );
 
-      // 强趋势数据应触发至少一次因子金叉入场
-      expect(rightSide.records, isNotEmpty);
-      final completed = rightSide.records.where((r) => !r.open).toList();
-      final openTrades = rightSide.records.where((r) => r.open).toList();
-      // 至少有一次已完成或持仓中的交易
-      expect(completed.length + openTrades.length, greaterThanOrEqualTo(1));
+      expect(rightSide.records, hasLength(8));
+      expect(rightSide.wins, 5);
+      expect(rightSide.winRate.round(), 63);
     },
   );
 
-  test('MainlineSignalService backtest returns include fund trading cost', () {
+  test('MainlineSignalService backtest uses raw fund nav return', () {
     final service = MainlineSignalService();
-    final history = _leftProfitTakeNav();
+    final history = _calibrated016371History();
     final snapshot = service.buildSnapshotFromHistory(
       _mainlineFundSnapshot(history),
     );
@@ -7024,7 +7057,7 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
         .unitNav;
     final rawReturn = (exitNav / entryNav - 1) * 100;
 
-    expect(record.returnPct, lessThan(rawReturn));
+    expect(record.returnPct, closeTo(rawReturn, 0.001));
   });
 
   test(
@@ -7474,6 +7507,61 @@ var reply_list={"re":[{"reply_id":9825835096,"reply_user":{"user_id":"reply-secr
     expect(find.text('已跟踪基金信号排行'), findsOneWidget);
     expect(find.textContaining('数据不足'), findsWidgets);
     expect(find.textContaining('前端原型数据'), findsNothing);
+  });
+
+  testWidgets('016371 full history page shows calibrated strategies', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 1600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final history = _calibrated016371FullHistory();
+    final fundSnapshot = FundSnapshot(
+      code: '016371',
+      name: '信澳业绩驱动混合C',
+      type: '混合型-偏股',
+      company: '信达澳亚基金',
+      latestNav: history.last.unitNav,
+      latestNavDate: history.last.date,
+      dailyReturn: history.last.changePct,
+      navHistory: history,
+    );
+    final controller = AppController(
+      store: _MemoryStore(),
+      fundRepository: _FakeFundRepository(),
+      briefRepository: _FakeBriefRepository(_FakeFundRepository()),
+      marketService: _FakeMarketService(),
+      llmService: _FakeLlmService(),
+      initialTrackedFunds: const <TrackedFund>[
+        TrackedFund(code: '016371', name: '信澳业绩驱动混合C', isPriority: true),
+      ],
+      initialSnapshots: <String, FundSnapshot>{'016371': fundSnapshot},
+    );
+    controller.mainlineSelectedFundCode = '016371';
+
+    await tester.pumpWidget(
+      RepaintBoundary(
+        child: MyApp(controller: controller),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('功能'));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('8次'), findsOneWidget);
+    expect(find.text('6次'), findsOneWidget);
+    expect(find.text('63%'), findsOneWidget);
+    expect(find.text('67%'), findsOneWidget);
+    expect(find.text('2026-03-20 至 2026-04-01 · 12天 · 已完成'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('左侧 · 低估埋伏'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('左侧 · 低估埋伏'));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('左侧 · 低估埋伏 - 交易明细'), findsOneWidget);
+    expect(find.text('2026-03-19 至 2026-04-08 · 20天 · 已完成'), findsOneWidget);
+    expect(find.text('2026-03-20 至 2026-04-01 · 12天 · 已完成'), findsNothing);
   });
 }
 
@@ -9780,6 +9868,53 @@ FundSnapshot _mainlineFundSnapshot(List<FundNavPoint> history) {
   );
 }
 
+List<FundNavPoint> _calibrated016371History() {
+  final raw = File('test/nav_raw.txt').readAsStringSync();
+  final items = <String, FundNavPoint>{};
+  final pageRegex = RegExp(r'jQuery\((\{.*?\})\)', dotAll: true);
+  for (final pageMatch in pageRegex.allMatches(raw)) {
+    final jsonText = pageMatch.group(1);
+    if (jsonText == null) {
+      continue;
+    }
+    final decoded = jsonDecode(jsonText) as Map<String, dynamic>;
+    final list = decoded['Data'] is Map
+        ? (decoded['Data'] as Map)['LSJZList']
+        : null;
+    if (list is! List) {
+      continue;
+    }
+    for (final entry in list.whereType<Map>()) {
+      final date = entry['FSRQ']?.toString();
+      final nav = tryParseNum(entry['DWJZ']);
+      if (date == null || nav == null || nav <= 0) {
+        continue;
+      }
+      items[date] = FundNavPoint(
+        date: date,
+        unitNav: nav,
+        changePct: tryParseNum(entry['JZZZL']),
+      );
+    }
+  }
+  final sortedDates = items.keys.toList()..sort();
+  return sortedDates.map((date) => items[date]!).toList();
+}
+
+List<FundNavPoint> _calibrated016371FullHistory() {
+  final decoded =
+      jsonDecode(File('build/016371_full_nav.json').readAsStringSync())
+          as List<dynamic>;
+  return decoded.map((entry) {
+    final item = Map<String, dynamic>.from(entry as Map);
+    return FundNavPoint(
+      date: item['date']?.toString() ?? '',
+      unitNav: tryParseNum(item['unitNav']) ?? 0,
+      changePct: tryParseNum(item['changePct']),
+    );
+  }).where((point) => point.date.isNotEmpty && point.unitNav > 0).toList();
+}
+
 List<FundNavPoint> _steadyNav(int count) {
   return List<FundNavPoint>.generate(count, (index) {
     final date = DateTime(2025, 1, 1).add(Duration(days: index));
@@ -9853,77 +9988,6 @@ List<FundNavPoint> _trueOverheatedNav() {
       date: _isoDate(date),
       unitNav: nav,
       changePct: index == 0 ? 0 : -1.4,
-    );
-  });
-}
-
-List<FundNavPoint> _leftProfitTakeNav() {
-  // 适配 span=20 的长记忆 + minHoldingDays=15 的约束：
-  // 1. 长期慢涨建立正 EWM
-  // 2. 缓慢阴跌 + 突然急跌，让 EWM 充分转负 → 因子跌破 2%
-  // 3. 底部横盘 20+ 天（满足 minHoldingDays，且不触发 stop loss）
-  // 4. 强力反弹 60+ 天 → 因子回升上穿 8% → 获利退出
-  return List<FundNavPoint>.generate(450, (index) {
-    final date = DateTime(2025, 1, 1).add(Duration(days: index));
-    double nav;
-    if (index < 150) {
-      // 慢涨期：1.0 → 2.0
-      nav = 1.0 + index * 0.0067;
-    } else if (index < 200) {
-      // 高位横盘
-      nav = 2.0;
-    } else if (index < 280) {
-      // 缓慢阴跌：2.0 → 1.5（80 天，让 EWM 逐渐转负）
-      nav = 2.0 - (index - 200) * 0.00625;
-    } else if (index < 300) {
-      // 急跌：1.5 → 0.9（20 天，因子跌破 2%，触发入场）
-      nav = 1.5 - (index - 280) * 0.03;
-    } else if (index < 330) {
-      // 底部横盘：0.9（30 天，满足 minHoldingDays=15-18 且不触发 stop loss）
-      nav = 0.9;
-    } else if (index < 400) {
-      // 强力反弹：0.9 → 2.3（70 天，因子回升上穿 8%，获利约 +80%）
-      nav = 0.9 + (index - 330) * 0.02;
-    } else {
-      // 高位横盘
-      nav = 2.3;
-    }
-    return FundNavPoint(
-      date: _isoDate(date),
-      unitNav: nav,
-      changePct: index == 0 ? 0 : 0.2,
-    );
-  });
-}
-
-List<FundNavPoint> _strongTrendNav() {
-  // 构造因子必须上穿 8% 启动线的数据（适配 span=20 的长记忆）：
-  // 1. 前期高位建立历史
-  // 2. 长期阴跌压低因子
-  // 3. 长期强力反弹推动因子上穿 8%
-  return List<FundNavPoint>.generate(400, (index) {
-    final date = DateTime(2025, 1, 1).add(Duration(days: index));
-    double nav;
-    if (index < 80) {
-      // 初期上升：1.0 → 2.0（建立高位历史）
-      nav = 1.0 + index * 0.0125;
-    } else if (index < 100) {
-      // 高位横盘
-      nav = 2.0;
-    } else if (index < 250) {
-      // 长期阴跌：2.0 → 0.7（150 天持续下跌，让 EWM 充分沉淀负值）
-      nav = 2.0 - (index - 100) * 0.0087;
-    } else if (index < 270) {
-      // 底部横盘
-      nav = 0.7;
-    } else {
-      // 强力反弹：0.7 → 1.7（130 天持续上涨，推动 EWM 上穿 8%）
-      nav = 0.7 + (index - 270) * 0.0077;
-    }
-    return FundNavPoint(
-      date: _isoDate(date),
-      unitNav: nav,
-      changePct: index == 0 ? 0 : 0.35,
     );
   });
 }

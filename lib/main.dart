@@ -13,6 +13,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'src/controller.dart';
 import 'src/iframe.dart';
 import 'src/models.dart';
+import 'src/services.dart';
 
 part 'src/ui/app_shell.dart';
 part 'src/ui/pages.dart';

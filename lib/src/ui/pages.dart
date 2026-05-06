@@ -2469,8 +2469,8 @@ class _EtfFlowPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final summary = controller.etfFlowSummary;
     final selectedTopic = _resolveSelectedEtfTopic(summary, selectedTopicKey);
-    final matrixSignals = summary?.matrixTopicSignals() ??
-        const <EtfTopicSignal>[];
+    final matrixSignals =
+        summary?.matrixTopicSignals() ?? const <EtfTopicSignal>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -5081,7 +5081,7 @@ class _MainlineEmptyPanel extends StatelessWidget {
   }
 }
 
-class _MainlineFundPage extends StatelessWidget {
+class _MainlineFundPage extends StatefulWidget {
   const _MainlineFundPage({
     required this.controller,
     required this.onNavigateToFunds,
@@ -5091,7 +5091,25 @@ class _MainlineFundPage extends StatelessWidget {
   final VoidCallback onNavigateToFunds;
 
   @override
+  State<_MainlineFundPage> createState() => _MainlineFundPageState();
+}
+
+class _MainlineFundPageState extends State<_MainlineFundPage> {
+  String? _selectedStrategyName;
+
+  @override
+  void didUpdateWidget(covariant _MainlineFundPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final currentCode = widget.controller.mainlineSignalSnapshot?.code;
+    final oldCode = oldWidget.controller.mainlineSignalSnapshot?.code;
+    if (currentCode != oldCode) {
+      _selectedStrategyName = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
     final snapshot = controller.mainlineSignalSnapshot;
     final palette = _paletteOf(context);
     if (controller.trackedFunds.isEmpty) {
@@ -5100,7 +5118,7 @@ class _MainlineFundPage extends StatelessWidget {
         title: '还没有跟踪基金',
         subtitle: '先在基金页添加跟踪基金，主线基金会从这些基金里生成本地规则信号和回测。',
         actionLabel: '去添加基金',
-        onAction: onNavigateToFunds,
+        onAction: widget.onNavigateToFunds,
       );
     }
     if (snapshot == null) {
@@ -5122,7 +5140,15 @@ class _MainlineFundPage extends StatelessWidget {
     final strategies = snapshot.backtests
         .map(_mainlineStrategyFromSummary)
         .toList();
-    final trades = snapshot.trades.map(_mainlineTradeFromRecord).toList();
+    final selectedStrategyName =
+        _selectedStrategyName ??
+        (strategies.isNotEmpty ? strategies.first.name : null);
+    final displayedRecords = selectedStrategyName == null
+        ? snapshot.trades
+        : snapshot.trades
+              .where((record) => record.strategyName == selectedStrategyName)
+              .toList();
+    final trades = displayedRecords.map(_mainlineTradeFromRecord).toList();
     final candidates = controller.mainlineCandidates
         .map(
           (candidate) => _mainlineCandidateFromModel(
@@ -5194,6 +5220,7 @@ class _MainlineFundPage extends StatelessWidget {
         const _SectionLabel('净值与主线因子'),
         _MainlineTrendPanel(
           snapshot: snapshot,
+          trades: displayedRecords,
           help: const _MainlineInlineHelpSection(
             title: '参数解释',
             children: <_MainlineHelpItem>[
@@ -5209,12 +5236,21 @@ class _MainlineFundPage extends StatelessWidget {
         const _SectionLabel('策略表现'),
         strategies.isEmpty
             ? _MainlineEmptyPanel(text: '完整回测需要至少 250 个净值点。')
-            : _MainlineStrategyPanel(strategies: strategies),
+            : _MainlineStrategyPanel(
+                strategies: strategies,
+                selectedStrategyName: selectedStrategyName,
+                onSelected: (strategy) {
+                  setState(() => _selectedStrategyName = strategy.name);
+                },
+              ),
         const SizedBox(height: 18),
         const _SectionLabel('模拟交易明细'),
         trades.isEmpty
             ? _MainlineEmptyPanel(text: '暂无可展示的回测交易。')
-            : _MainlineTradePanel(trades: trades),
+            : _MainlineTradePanel(
+                title: selectedStrategyName ?? '全部策略',
+                trades: trades,
+              ),
         const SizedBox(height: 18),
         const _SectionLabel('已跟踪基金信号排行'),
         candidates.isEmpty
@@ -6662,9 +6698,14 @@ class _MainlineHelpTile extends StatelessWidget {
 }
 
 class _MainlineTrendPanel extends StatelessWidget {
-  const _MainlineTrendPanel({required this.snapshot, required this.help});
+  const _MainlineTrendPanel({
+    required this.snapshot,
+    required this.trades,
+    required this.help,
+  });
 
   final MainlineFundSignalSnapshot snapshot;
+  final List<MainlineTradeRecord> trades;
   final _MainlineInlineHelpSection help;
 
   @override
@@ -6708,7 +6749,7 @@ class _MainlineTrendPanel extends StatelessWidget {
               painter: _MainlineTrendPainter(
                 palette,
                 points: snapshot.chartPoints,
-                trades: snapshot.trades,
+                trades: trades,
               ),
             ),
           ),
@@ -6782,13 +6823,22 @@ class _MainlineTrendPainter extends CustomPainter {
     required this.trades,
   });
 
+  static const int _maxSignalMarkerTrades = 18;
+  static const double _thresholdLabelGutter = 48;
+
   final _AppPalette palette;
   final List<MainlineChartPoint> points;
   final List<MainlineTradeRecord> trades;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final chart = Rect.fromLTWH(4, 12, size.width - 8, size.height - 34);
+    final chartRightPadding = size.width > 180 ? _thresholdLabelGutter : 8.0;
+    final chart = Rect.fromLTWH(
+      4,
+      12,
+      size.width - chartRightPadding - 4,
+      size.height - 34,
+    );
     final gridPaint = Paint()
       ..color = palette.divider.withValues(alpha: 0.68)
       ..strokeWidth = 1;
@@ -6815,13 +6865,61 @@ class _MainlineTrendPainter extends CustomPainter {
       final y = chart.top + chart.height * i / 5;
       canvas.drawLine(Offset(chart.left, y), Offset(chart.right, y), gridPaint);
     }
-    final displayPoints = points.length > 140
-        ? points.sublist(points.length - 140)
-        : points;
+    final displayPoints = _displayPoints(points);
     if (displayPoints.length >= 2) {
       final navValues = displayPoints.map((point) => point.nav).toList();
-      final factorValues = _scaledFactorValues(displayPoints);
+      final navRange = _valueRange(navValues);
+      final factorRange = _factorRange(displayPoints);
+      final factorValues = _scaledFactorValues(
+        displayPoints,
+        navRange: navRange,
+        factorRange: factorRange,
+      );
       final range = _valueRange(<double>[...navValues, ...factorValues]);
+      _drawThresholdLine(
+        canvas,
+        chart,
+        size: size,
+        threshold: MainlineSignalService.kOverheatThreshold,
+        label: '过热',
+        factorRange: factorRange,
+        navRange: navRange,
+        chartRange: range,
+        color: palette.dangerText,
+      );
+      _drawThresholdLine(
+        canvas,
+        chart,
+        size: size,
+        threshold: MainlineSignalService.kStartThreshold,
+        label: '启动',
+        factorRange: factorRange,
+        navRange: navRange,
+        chartRange: range,
+        color: palette.warningText,
+      );
+      _drawThresholdLine(
+        canvas,
+        chart,
+        size: size,
+        threshold: MainlineSignalService.kSafeThreshold,
+        label: '安全',
+        factorRange: factorRange,
+        navRange: navRange,
+        chartRange: range,
+        color: palette.successText,
+      );
+      _drawThresholdLine(
+        canvas,
+        chart,
+        size: size,
+        threshold: MainlineSignalService.kOversoldThreshold,
+        label: '超跌',
+        factorRange: factorRange,
+        navRange: navRange,
+        chartRange: range,
+        color: palette.successText,
+      );
       _drawLine(
         canvas,
         chart,
@@ -6838,6 +6936,7 @@ class _MainlineTrendPainter extends CustomPainter {
         range: range,
       );
       _drawTradeMarkers(canvas, chart, displayPoints, range);
+      _drawDateLabels(canvas, chart, displayPoints);
     } else {
       _drawLabel(
         canvas,
@@ -6849,6 +6948,13 @@ class _MainlineTrendPainter extends CustomPainter {
     }
     _drawLabel(canvas, chart, '高位区', chart.top + 16, palette.warningText);
     _drawLabel(canvas, chart, '低位区', chart.bottom - 30, palette.successText);
+  }
+
+  List<MainlineChartPoint> _displayPoints(List<MainlineChartPoint> points) {
+    if (points.length <= 320) {
+      return points;
+    }
+    return points.sublist(points.length - 320);
   }
 
   void _drawLine(
@@ -6890,12 +6996,42 @@ class _MainlineTrendPainter extends CustomPainter {
     return Offset(x, y);
   }
 
-  List<double> _scaledFactorValues(List<MainlineChartPoint> points) {
-    final firstNav = points.first.nav;
-    final firstFactor = points.first.factor == 0 ? 1 : points.first.factor;
+  List<double> _scaledFactorValues(
+    List<MainlineChartPoint> points, {
+    required _MainlineChartRange navRange,
+    required _MainlineChartRange factorRange,
+  }) {
     return points
-        .map((point) => firstNav * point.factor / firstFactor)
+        .map(
+          (point) => _scaledFactorValue(
+            point.factor,
+            navRange: navRange,
+            factorRange: factorRange,
+          ),
+        )
         .toList();
+  }
+
+  double _scaledFactorValue(
+    double factor, {
+    required _MainlineChartRange navRange,
+    required _MainlineChartRange factorRange,
+  }) {
+    final normalized =
+        ((factor - factorRange.min) / (factorRange.max - factorRange.min))
+            .clamp(0.0, 1.0);
+    return navRange.min + (navRange.max - navRange.min) * normalized;
+  }
+
+  _MainlineChartRange _factorRange(List<MainlineChartPoint> points) {
+    final values = points.map((point) => point.factor).toList();
+    values.addAll(const <double>[
+      MainlineSignalService.kOversoldThreshold,
+      MainlineSignalService.kSafeThreshold,
+      MainlineSignalService.kStartThreshold,
+      MainlineSignalService.kOverheatThreshold,
+    ]);
+    return _valueRange(values);
   }
 
   _MainlineChartRange _valueRange(List<double> values) {
@@ -6927,7 +7063,22 @@ class _MainlineTrendPainter extends CustomPainter {
       for (var i = 0; i < displayPoints.length; i += 1)
         displayPoints[i].date: i,
     };
-    for (final trade in trades.take(8)) {
+    final visibleDates = indexByDate.keys.toSet();
+    final visibleTrades =
+        trades
+            .where(
+              (trade) =>
+                  visibleDates.contains(trade.startDate) ||
+                  visibleDates.contains(trade.endDate),
+            )
+            .toList()
+          ..sort((left, right) => left.startDate.compareTo(right.startDate));
+    for (final trade
+        in visibleTrades.length > _maxSignalMarkerTrades
+            ? visibleTrades.sublist(
+                visibleTrades.length - _maxSignalMarkerTrades,
+              )
+            : visibleTrades) {
       final startIndex = indexByDate[trade.startDate];
       if (startIndex != null) {
         _drawSignalMarker(
@@ -6989,6 +7140,106 @@ class _MainlineTrendPainter extends CustomPainter {
     textPainter.paint(canvas, labelOffset);
   }
 
+  void _drawThresholdLine(
+    Canvas canvas,
+    Rect chart, {
+    required Size size,
+    required double threshold,
+    required String label,
+    required _MainlineChartRange factorRange,
+    required _MainlineChartRange navRange,
+    required _MainlineChartRange chartRange,
+    required Color color,
+  }) {
+    final scaled = _scaledFactorValue(
+      threshold,
+      navRange: navRange,
+      factorRange: factorRange,
+    );
+    final normalized =
+        ((scaled - chartRange.min) / (chartRange.max - chartRange.min)).clamp(
+          0.0,
+          1.0,
+        );
+    final y = chart.bottom - chart.height * normalized;
+    final paint = Paint()
+      ..color = color.withValues(alpha: 0.45)
+      ..strokeWidth = 1;
+    _drawDashedHorizontalLine(canvas, chart.left, chart.right, y, paint);
+    final textPainter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          color: color.withValues(alpha: 0.9),
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final labelX = chart.right + 7;
+    final labelY = (y - textPainter.height / 2).clamp(
+      0.0,
+      size.height - textPainter.height,
+    );
+    textPainter.paint(canvas, Offset(labelX, labelY));
+  }
+
+  void _drawDashedHorizontalLine(
+    Canvas canvas,
+    double left,
+    double right,
+    double y,
+    Paint paint,
+  ) {
+    const dashWidth = 6.0;
+    const dashGap = 4.0;
+    var x = left;
+    while (x < right) {
+      final end = (x + dashWidth).clamp(left, right);
+      canvas.drawLine(Offset(x, y), Offset(end, y), paint);
+      x += dashWidth + dashGap;
+    }
+  }
+
+  void _drawDateLabels(
+    Canvas canvas,
+    Rect chart,
+    List<MainlineChartPoint> displayPoints,
+  ) {
+    if (displayPoints.length < 2) {
+      return;
+    }
+    final labelIndexes = <int>{
+      0,
+      displayPoints.length ~/ 2,
+      displayPoints.length - 1,
+    };
+    for (final index in labelIndexes) {
+      final date = displayPoints[index].date;
+      final label = date.length >= 10 ? date.substring(5) : date;
+      final x = chart.left + chart.width * index / (displayPoints.length - 1);
+      final textPainter = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: TextStyle(
+            color: palette.textTertiary,
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      textPainter.paint(
+        canvas,
+        Offset(
+          (x - textPainter.width / 2).clamp(chart.left, chart.right),
+          chart.bottom + 7,
+        ),
+      );
+    }
+  }
+
   void _drawLabel(
     Canvas canvas,
     Rect chart,
@@ -7029,9 +7280,15 @@ class _MainlineChartRange {
 }
 
 class _MainlineStrategyPanel extends StatelessWidget {
-  const _MainlineStrategyPanel({required this.strategies});
+  const _MainlineStrategyPanel({
+    required this.strategies,
+    required this.selectedStrategyName,
+    required this.onSelected,
+  });
 
   final List<_MainlineStrategy> strategies;
+  final String? selectedStrategyName;
+  final ValueChanged<_MainlineStrategy> onSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -7046,7 +7303,11 @@ class _MainlineStrategyPanel extends StatelessWidget {
               width: compact
                   ? constraints.maxWidth
                   : (constraints.maxWidth - 10) / 2,
-              child: _MainlineStrategyCard(strategy: strategy),
+              child: _MainlineStrategyCard(
+                strategy: strategy,
+                selected: strategy.name == selectedStrategyName,
+                onTap: () => onSelected(strategy),
+              ),
             );
           }).toList(),
         );
@@ -7056,73 +7317,104 @@ class _MainlineStrategyPanel extends StatelessWidget {
 }
 
 class _MainlineStrategyCard extends StatelessWidget {
-  const _MainlineStrategyCard({required this.strategy});
+  const _MainlineStrategyCard({
+    required this.strategy,
+    required this.selected,
+    required this.onTap,
+  });
 
   final _MainlineStrategy strategy;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final palette = _paletteOf(context);
     final color = _mainlineToneColor(context, strategy.tone);
-    return _AppPanel(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
+    return Material(
+      color: selected ? color.withValues(alpha: 0.08) : palette.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(
+          color: selected ? color : palette.border.withValues(alpha: 0.55),
+          width: selected ? 2 : 1,
+        ),
+      ),
+      child: InkWell(
+        key: ValueKey('mainline_strategy_${strategy.name}'),
+        borderRadius: BorderRadius.circular(24),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
             children: <Widget>[
-              Expanded(
-                child: Text(
-                  strategy.name,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900),
-                ),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      strategy.name,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  _Badge(
+                    text: '${strategy.winRate.toStringAsFixed(0)}%',
+                    background: color.withValues(alpha: 0.12),
+                    foreground: color,
+                  ),
+                  if (selected) ...<Widget>[
+                    const SizedBox(width: 6),
+                    _Badge(
+                      text: '当前显示',
+                      background: color.withValues(alpha: 0.12),
+                      foreground: color,
+                    ),
+                  ],
+                ],
               ),
-              _Badge(
-                text: '${strategy.winRate.toStringAsFixed(0)}%',
-                background: color.withValues(alpha: 0.12),
-                foreground: color,
+              const SizedBox(height: 4),
+              Text(
+                strategy.stance,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
+              ),
+              const SizedBox(height: 14),
+              _MainlineProgressBar(value: strategy.winRate / 100, color: color),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  _MainlineMiniMetric(
+                    label: '交易',
+                    value: '${strategy.trades}次',
+                  ),
+                  _MainlineMiniMetric(
+                    label: '未平',
+                    value: '${strategy.openTrades}笔',
+                  ),
+                  _MainlineMiniMetric(label: '盈利', value: '${strategy.wins}次'),
+                  _MainlineMiniMetric(
+                    label: '均收',
+                    value: _signedPercent(strategy.avgReturn),
+                    color: palette.successText,
+                  ),
+                  _MainlineMiniMetric(
+                    label: '最大回撤',
+                    value: _signedPercent(strategy.maxDrawdown),
+                    color: palette.dangerText,
+                  ),
+                  _MainlineMiniMetric(
+                    label: '均持',
+                    value: '${strategy.avgHoldingDays}天',
+                  ),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            strategy.stance,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
-          ),
-          const SizedBox(height: 14),
-          _MainlineProgressBar(value: strategy.winRate / 100, color: color),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: <Widget>[
-              _MainlineMiniMetric(label: '交易', value: '${strategy.trades}次'),
-              _MainlineMiniMetric(
-                label: '未平',
-                value: '${strategy.openTrades}笔',
-              ),
-              _MainlineMiniMetric(label: '盈利', value: '${strategy.wins}次'),
-              _MainlineMiniMetric(
-                label: '均收',
-                value: _signedPercent(strategy.avgReturn),
-                color: palette.successText,
-              ),
-              _MainlineMiniMetric(
-                label: '最大回撤',
-                value: _signedPercent(strategy.maxDrawdown),
-                color: palette.dangerText,
-              ),
-              _MainlineMiniMetric(
-                label: '均持',
-                value: '${strategy.avgHoldingDays}天',
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -7195,15 +7487,30 @@ class _MainlineMiniMetric extends StatelessWidget {
 }
 
 class _MainlineTradePanel extends StatelessWidget {
-  const _MainlineTradePanel({required this.trades});
+  const _MainlineTradePanel({required this.title, required this.trades});
 
+  final String title;
   final List<_MainlineTrade> trades;
 
   @override
   Widget build(BuildContext context) {
     return _AppPanel(
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
-      child: _MainlineTradeList(trades: trades),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 2),
+            child: Text(
+              '$title - 交易明细',
+              style: Theme.of(
+                context,
+              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900),
+            ),
+          ),
+          _MainlineTradeList(trades: trades),
+        ],
+      ),
     );
   }
 }
@@ -7218,15 +7525,19 @@ class _MainlineTradeList extends StatefulWidget {
 }
 
 class _MainlineTradeListState extends State<_MainlineTradeList> {
+  static const int _collapsedCount = 2;
+  static const int _expandedRenderLimit = 24;
+
   bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
     final palette = _paletteOf(context);
     final visibleTrades = _expanded
-        ? widget.trades
-        : widget.trades.take(2).toList();
+        ? widget.trades.take(_expandedRenderLimit).toList()
+        : widget.trades.take(_collapsedCount).toList();
     final totalCount = widget.trades.length;
+    final hiddenCount = totalCount - visibleTrades.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -7252,10 +7563,19 @@ class _MainlineTradeListState extends State<_MainlineTradeList> {
             ),
             label: Text(
               _expanded
-                  ? '收起其余 ${totalCount - 2} 条'
-                  : '展开其余 ${totalCount - 2} 条',
+                  ? '收起其余 ${totalCount - _collapsedCount} 条'
+                  : '展开其余 ${totalCount - _collapsedCount} 条',
             ),
           ),
+          if (_expanded && hiddenCount > 0) ...<Widget>[
+            const SizedBox(height: 4),
+            Text(
+              '已显示最近 $_expandedRenderLimit 条，完整历史用于统计计算。',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: palette.textTertiary),
+            ),
+          ],
         ],
       ],
     );
@@ -7320,7 +7640,7 @@ class _MainlineTradeRow extends StatelessWidget {
         ),
         const SizedBox(width: 10),
         Text(
-          _signedPercent(trade.returnPct),
+          _mainlineTradePercent(trade.returnPct),
           style: Theme.of(context).textTheme.titleSmall?.copyWith(
             color: color,
             fontWeight: FontWeight.w900,
@@ -7841,6 +8161,12 @@ _MainlineCandidateFund _mainlineCandidateFromModel(
     changePct: candidate.changePct,
     tone: _mainlineToneFromString(candidate.tone),
   );
+}
+
+String _mainlineTradePercent(double value) {
+  final rounded = value.round();
+  final prefix = rounded >= 0 ? '+' : '';
+  return '$prefix$rounded%';
 }
 
 String _compactMetricPercent(double? value) {

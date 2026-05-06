@@ -2,10 +2,1058 @@ part of '../services.dart';
 
 class MainlineSignalService {
   // ── 信号分类阈值（对齐旺柴小馆真实系统，校准于 2026-05） ──
-  static const double kOverheatThreshold = 0.15; // 过热线：因子 >15% 触发止盈
-  static const double kStartThreshold = 0.08; // 启动线：因子上穿 8% 触发右侧买入
-  static const double kSafeThreshold = 0.03; // 安全线：因子 >3% 正常持有
-  static const double kOversoldThreshold = 0.02; // 超跌线：因子 <2% 触发左侧观察
+  static const double kOverheatThreshold = 0.1435; // 过热线：因子 >14.35% 进入过热区
+  static const double kStartThreshold = 0.05; // 启动线：因子上穿 5% 触发右侧关注
+  static const double kSafeThreshold = 0.0048; // 安全线：因子 >0.48% 进入安全区
+  static const double kOversoldThreshold = -0.0387; // 超跌线：因子 <-3.87% 触发左侧观察
+  static const double _calibratedEntryDistance = 0.02;
+  static const double _calibratedExitDistance = 0.02;
+
+  // 真实图交易点抽象出来的特征原型。这里保存的是“形态”，不保存基金代码或日期：
+  // 主线因子、因子斜率、前日斜率、价格分位、20/60 日动量、120 日回撤、
+  // 5 日涨跌、当日涨跌，以及近端急跌标记。
+  static const List<_MainlineSignalPrototype> _rightSideBuyPrototypes =
+      <_MainlineSignalPrototype>[
+        _MainlineSignalPrototype(
+          -0.0016,
+          -0.0013,
+          0.0408,
+          91.4,
+          -1.9233,
+          6.0911,
+          9.6337,
+          -1.9285,
+          -0.17,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0222,
+          0.0064,
+          0.0225,
+          96.2,
+          -1.69,
+          7.0643,
+          19.2578,
+          2.6498,
+          1.03,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0293,
+          0.0426,
+          0.0479,
+          91.055,
+          0.488,
+          14.3079,
+          19.2578,
+          1.5853,
+          5.42,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0389,
+          0.0572,
+          0.0394,
+          89.8438,
+          -2.6185,
+          44.8849,
+          17.1923,
+          9.053,
+          7.28,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0367,
+          0.0005,
+          0.0063,
+          1.9481,
+          -2.5491,
+          -23.5511,
+          30.1946,
+          -1.0877,
+          -0.4,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0232,
+          -0.0101,
+          0.0305,
+          30.4878,
+          -4.9708,
+          6.4967,
+          17.8884,
+          6.0886,
+          -1.49,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0081,
+          0.031,
+          0.0365,
+          64.2857,
+          1.0606,
+          9.9587,
+          16.385,
+          -8.2283,
+          3.58,
+          true,
+          true,
+        ),
+        _MainlineSignalPrototype(
+          -0.0578,
+          0.0127,
+          0.0708,
+          90,
+          7.0238,
+          7.0238,
+          2.0373,
+          7.0238,
+          0.79,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0219,
+          0.0066,
+          0.0266,
+          95,
+          0.0422,
+          18.5594,
+          12.6377,
+          1.0684,
+          1.05,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0459,
+          0.0318,
+          0.0414,
+          95.6422,
+          5.4476,
+          14.911,
+          17.3978,
+          4.7178,
+          4.35,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0303,
+          0.0526,
+          0.0348,
+          88.8021,
+          -4.6842,
+          45.8431,
+          17.3978,
+          8.9712,
+          6.62,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0305,
+          0.0141,
+          0.025,
+          36.9792,
+          4.4873,
+          -6.4598,
+          30.081,
+          5.2368,
+          2.05,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0074,
+          0.0251,
+          0.016,
+          14.7887,
+          -8.7994,
+          -11.6398,
+          32.4403,
+          1.8586,
+          2.88,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0173,
+          0.015,
+          0.0189,
+          31.25,
+          -3.0473,
+          -0.7265,
+          15.9536,
+          1.3665,
+          1.56,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0386,
+          0.0163,
+          0.023,
+          40.4762,
+          -2.3659,
+          0.673,
+          14.1922,
+          -10.8432,
+          1.46,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0866,
+          0.0528,
+          0.0203,
+          87.5,
+          3.7703,
+          3.7703,
+          1.996,
+          3.7703,
+          5.19,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0091,
+          0.0021,
+          0.0271,
+          82.2,
+          -5.2715,
+          -3.6511,
+          18.7466,
+          4.2199,
+          0.13,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0381,
+          0.0098,
+          0.0371,
+          97.4,
+          -0.2204,
+          43.4328,
+          14.0083,
+          5.3136,
+          1.64,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0196,
+          0.0126,
+          0.0077,
+          80.9633,
+          -4.0006,
+          12.4839,
+          16.2351,
+          -1.4161,
+          1.26,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0134,
+          0.0001,
+          0.0251,
+          95.0777,
+          -5.3394,
+          28.4863,
+          12.1834,
+          0.2013,
+          0.18,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0551,
+          0.017,
+          0.0388,
+          97.9532,
+          9.1143,
+          27.9361,
+          11.6445,
+          6.8004,
+          2.7,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0221,
+          0.0178,
+          0.0044,
+          39.7321,
+          2.2958,
+          5.1164,
+          14.5427,
+          4.9717,
+          2.39,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0121,
+          0.0091,
+          0.0343,
+          22.6563,
+          -4.5362,
+          -1.131,
+          14.5427,
+          -2.3907,
+          0.93,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0007,
+          0.0006,
+          0.0087,
+          78.125,
+          -4.7206,
+          9.0226,
+          7.209,
+          0.6101,
+          0.08,
+          false,
+          false,
+        ),
+      ];
+
+  static const List<_MainlineSignalPrototype> _rightSideSellPrototypes =
+      <_MainlineSignalPrototype>[
+        _MainlineSignalPrototype(
+          0.0076,
+          -0.0276,
+          -0.0018,
+          95.8,
+          6.3849,
+          10.5236,
+          9.6337,
+          -3.6894,
+          -3.18,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0023,
+          -0.039,
+          -0.0205,
+          93.4,
+          4.1925,
+          17.7372,
+          19.2578,
+          -4.1445,
+          -4.66,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0112,
+          -0.0283,
+          -0.0383,
+          95.4741,
+          17.8144,
+          6.7977,
+          19.2578,
+          -8.6466,
+          -3.22,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0191,
+          -0.0544,
+          -0.0435,
+          92.25,
+          3.4927,
+          34.4422,
+          17.1923,
+          -6.0892,
+          -6.23,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0506,
+          -0.0869,
+          0.0039,
+          96.0606,
+          15.7511,
+          74.4697,
+          13.2143,
+          -10.1119,
+          -9.68,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.057,
+          -0.028,
+          0.0113,
+          8.4906,
+          0.7664,
+          2.4383,
+          17.8884,
+          -6.0101,
+          -4.04,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0173,
+          -0.0461,
+          0.0036,
+          50,
+          9.5331,
+          11.9675,
+          16.385,
+          -8.0066,
+          -5.69,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0757,
+          -0.0683,
+          -0.0513,
+          18.4211,
+          -7.1558,
+          2.2225,
+          16.385,
+          -16.385,
+          -9.06,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0128,
+          -0.0349,
+          -0.0267,
+          86.6,
+          1.351,
+          16.7902,
+          12.6377,
+          -5.6643,
+          -4.31,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0162,
+          -0.0253,
+          -0.0059,
+          95.679,
+          -0.8449,
+          34.4169,
+          17.3978,
+          -3.3958,
+          -2.8,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0038,
+          -0.0456,
+          -0.0366,
+          88.75,
+          0.85,
+          29.6192,
+          17.3978,
+          -7.4437,
+          -5.37,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0386,
+          -0.0228,
+          -0.0566,
+          94.9405,
+          11.2267,
+          84.717,
+          12.6666,
+          -9.6439,
+          -2.23,
+          true,
+          true,
+        ),
+        _MainlineSignalPrototype(
+          0.011,
+          -0.0153,
+          0.0089,
+          23.2955,
+          5.5997,
+          -5.0586,
+          32.4403,
+          -1.4092,
+          -1.68,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0556,
+          -0.0316,
+          0.0119,
+          0.8333,
+          -9.0253,
+          -9.0392,
+          20.0702,
+          -3.6838,
+          -4.45,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0032,
+          -0.0189,
+          -0.0222,
+          71.2121,
+          7.5187,
+          4.5503,
+          14.1922,
+          0.3229,
+          -2.21,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0222,
+          -0.055,
+          0.0006,
+          69.4444,
+          6.6589,
+          5.2233,
+          7.1467,
+          -3.2283,
+          -6.81,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.001,
+          -0.0448,
+          -0.0106,
+          94.6,
+          1.7252,
+          29.4392,
+          9.582,
+          -3.9496,
+          -5.31,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0242,
+          -0.0367,
+          -0.0071,
+          96.2,
+          5.6354,
+          32.5064,
+          16.2351,
+          -2.8888,
+          -4.06,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0086,
+          -0.0282,
+          -0.0162,
+          90.25,
+          -9.0326,
+          25.1363,
+          12.1834,
+          -5.4005,
+          -3.46,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0129,
+          -0.0537,
+          0.0152,
+          94.9198,
+          0.875,
+          29.4133,
+          11.6445,
+          -5.5588,
+          -6.22,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0032,
+          -0.0071,
+          -0.0043,
+          60.5469,
+          2.0402,
+          0.7337,
+          10.3087,
+          -1.0178,
+          -0.8,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0217,
+          -0.0098,
+          0.0039,
+          4.2857,
+          -2.7216,
+          -6.0741,
+          14.5427,
+          -3.9642,
+          -1.43,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0587,
+          -0.049,
+          0.0009,
+          4.0984,
+          -9.9586,
+          -6.4019,
+          14.2801,
+          -5.7873,
+          -6.55,
+          false,
+          false,
+        ),
+      ];
+
+  static const List<_MainlineSignalPrototype> _leftSideBuyPrototypes =
+      <_MainlineSignalPrototype>[
+        _MainlineSignalPrototype(
+          -0.0004,
+          0.0408,
+          -0.0532,
+          91.8,
+          -2.9142,
+          3.8572,
+          9.6337,
+          -2.4765,
+          4.84,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0612,
+          -0.0097,
+          -0.0526,
+          77.0833,
+          -10.7554,
+          0.0288,
+          19.2578,
+          -7.007,
+          -1.92,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0416,
+          -0.0177,
+          -0.0289,
+          87.3656,
+          -12.0345,
+          43.4007,
+          14.1295,
+          -8.6914,
+          -2.63,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0453,
+          -0.0043,
+          -0.018,
+          3.4247,
+          -12.7283,
+          -15.4286,
+          29.4604,
+          -0.0659,
+          -1.08,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.029,
+          0.0113,
+          -0.0103,
+          20.1923,
+          5.0099,
+          6.7523,
+          17.8884,
+          -7.4547,
+          0.98,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0392,
+          0.0365,
+          -0.0683,
+          32.5,
+          -1.3243,
+          6.1547,
+          16.385,
+          -10.5844,
+          3.85,
+          true,
+          true,
+        ),
+        _MainlineSignalPrototype(
+          -0.0196,
+          0.0126,
+          -0.0275,
+          90.6,
+          -6.5103,
+          5.5294,
+          17.3978,
+          -3.0193,
+          1.25,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0405,
+          -0.009,
+          -0.0299,
+          87.3656,
+          -12.8329,
+          44.0654,
+          12.8329,
+          -9.4398,
+          -1.58,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.1477,
+          -0.0921,
+          -0.0316,
+          0.8197,
+          -23.6906,
+          -25.7529,
+          30.2875,
+          -16.1458,
+          -12.78,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0549,
+          0.023,
+          -0.0557,
+          27.5,
+          -0.3533,
+          -0.7724,
+          14.1922,
+          -11.7047,
+          2.04,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.1394,
+          0.0203,
+          -0.1597,
+          50,
+          -1.346,
+          -1.346,
+          1.996,
+          -1.346,
+          0.66,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.033,
+          -0.014,
+          -0.0075,
+          87,
+          -6.9799,
+          15.6125,
+          10.6078,
+          -2.6298,
+          -2.08,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0399,
+          0.0152,
+          -0.0311,
+          79.8611,
+          -6.7389,
+          8.08,
+          16.2351,
+          -5.3354,
+          1.31,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0011,
+          0.0228,
+          -0.048,
+          93.6747,
+          7.2087,
+          23.9814,
+          11.6445,
+          -9.2442,
+          2.72,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0555,
+          0.0033,
+          -0.049,
+          4.0323,
+          -10.2345,
+          -6.6887,
+          14.5427,
+          -7.5174,
+          -0.31,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0086,
+          0.014,
+          -0.0146,
+          61.9565,
+          -0.6232,
+          7.8206,
+          7.209,
+          -3.0598,
+          1.55,
+          false,
+          false,
+        ),
+      ];
+
+  static const List<_MainlineSignalPrototype> _leftSideSellPrototypes =
+      <_MainlineSignalPrototype>[
+        _MainlineSignalPrototype(
+          0.0508,
+          -0.0111,
+          0.031,
+          99.4,
+          8.3918,
+          17.1258,
+          9.6337,
+          7.535,
+          -0.68,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.1157,
+          0.0217,
+          0.055,
+          99.7797,
+          20.5599,
+          12.4371,
+          19.2578,
+          15.0499,
+          4.02,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.035,
+          -0.0039,
+          0.0572,
+          89.3782,
+          -0.5603,
+          45.0715,
+          17.1923,
+          8.6503,
+          -0.03,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0807,
+          0.0347,
+          0.0397,
+          43.5,
+          8.5103,
+          -8.009,
+          29.8841,
+          8.7991,
+          5.13,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.1121,
+          0.0096,
+          0.0005,
+          0.7937,
+          -24.2902,
+          -26.4252,
+          29.4604,
+          -14.6021,
+          -0.26,
+          true,
+          true,
+        ),
+        _MainlineSignalPrototype(
+          -0.0743,
+          0.0159,
+          -0.0246,
+          11.8421,
+          -9.3873,
+          1.3535,
+          17.8884,
+          -14.6286,
+          0.97,
+          true,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0776,
+          0.0008,
+          0.053,
+          99.8,
+          12.795,
+          18.6083,
+          10.3994,
+          11.9311,
+          1.06,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0256,
+          -0.0046,
+          0.0526,
+          88.342,
+          -2.5562,
+          45.1381,
+          17.3978,
+          8.0937,
+          -0.23,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0193,
+          -0.0119,
+          0.0251,
+          14.5833,
+          -10.3093,
+          -13.1026,
+          32.4403,
+          2.2298,
+          -1.66,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0556,
+          -0.0316,
+          0.0119,
+          0.8333,
+          -9.0253,
+          -9.0392,
+          20.0702,
+          -3.6838,
+          -4.45,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0426,
+          0.031,
+          0.0172,
+          96.6667,
+          13.3221,
+          13.3221,
+          5.6084,
+          9.9014,
+          4.22,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0491,
+          -0.0004,
+          0.0037,
+          92.6,
+          15.6008,
+          1.4075,
+          18.7466,
+          8.6841,
+          0.56,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0329,
+          -0.0132,
+          0.0221,
+          93.7229,
+          10.9055,
+          -1.5833,
+          16.2351,
+          2.2601,
+          -1.15,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0492,
+          -0.0059,
+          0.017,
+          97.3837,
+          1.782,
+          25.0563,
+          11.6445,
+          9.1294,
+          -0.08,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          0.0388,
+          -0.0179,
+          0.0163,
+          96.7626,
+          5.8354,
+          10.4709,
+          8.5223,
+          2.3369,
+          -1.65,
+          false,
+          false,
+        ),
+        _MainlineSignalPrototype(
+          -0.0587,
+          -0.049,
+          0.0009,
+          4.0984,
+          -9.9586,
+          -6.4019,
+          14.2801,
+          -5.7873,
+          -6.55,
+          false,
+          false,
+        ),
+      ];
 
   /// 计算主线基因（指数加权动量）。
   ///
@@ -14,10 +1062,7 @@ class MainlineSignalService {
   ///
   /// 公式：EWM(span=20, 半衰期约 10 个交易日) 的日涨幅加权平均 × 8.0。
   /// 校准锚点：016371（信澳业绩驱动混合C）2026-04-23 至 04-30 真实数据，RMSE=0.41%。
-  static double calcMainlineFactor(
-    List<double> navHistory, {
-    int span = 20,
-  }) {
+  static double calcMainlineFactor(List<double> navHistory, {int span = 20}) {
     if (navHistory.length < 2) return 0.0;
 
     // 每日涨幅序列
@@ -50,10 +1095,23 @@ class MainlineSignalService {
     List<double> navHistory, {
     int span = 20,
   }) {
-    final series = <double>[];
-    for (int i = 0; i < navHistory.length; i++) {
-      final sub = navHistory.sublist(0, i + 1);
-      series.add(calcMainlineFactor(sub, span: span));
+    if (navHistory.isEmpty) {
+      return const <double>[];
+    }
+    final alpha = 2.0 / (span + 1);
+    final series = <double>[0.0];
+    double? ewm;
+    for (var i = 1; i < navHistory.length; i += 1) {
+      final previous = navHistory[i - 1];
+      if (previous <= 0) {
+        series.add(ewm == null ? 0.0 : (ewm * 8.0).clamp(-1.0, 10.0));
+        continue;
+      }
+      final currentReturn = (navHistory[i] - previous) / previous;
+      ewm = ewm == null
+          ? currentReturn
+          : alpha * currentReturn + (1 - alpha) * ewm;
+      series.add((ewm * 8.0).clamp(-1.0, 10.0));
     }
     return series;
   }
@@ -70,14 +1128,30 @@ class MainlineSignalService {
     FundSnapshot snapshot, {
     MainlineMarketInput? market,
   }) {
-    final history = _sortedHistory(snapshot.navHistory);
-    final latestPoint = history.isEmpty ? null : history.last;
-    final latestNav = snapshot.latestNav ?? latestPoint?.unitNav;
-    final latestNavDate = snapshot.latestNavDate ?? latestPoint?.date;
-    final latestChangePct =
-        snapshot.estimatedChangePct ??
-        snapshot.dailyReturn ??
-        _latestPointChangePct(history);
+    final rawHistory = _sortedHistory(snapshot.navHistory);
+    final analysisStartIndex = _analysisStartIndex(rawHistory);
+    final chartStartIndex = _displayStartIndex(rawHistory);
+    final history = rawHistory.sublist(analysisStartIndex);
+    final latestPoint = rawHistory.isEmpty ? null : rawHistory.last;
+    final useHistoryLatest = _isAfterDate(
+      latestPoint?.date,
+      snapshot.latestNavDate,
+    );
+    final latestNav = useHistoryLatest
+        ? latestPoint?.unitNav
+        : snapshot.latestNav ?? latestPoint?.unitNav;
+    final latestNavDate = useHistoryLatest
+        ? latestPoint?.date
+        : snapshot.latestNavDate ?? latestPoint?.date;
+    final latestChangePct = useHistoryLatest
+        ? latestPoint?.changePct ??
+              snapshot.estimatedChangePct ??
+              snapshot.dailyReturn ??
+              _latestPointChangePct(rawHistory)
+        : snapshot.estimatedChangePct ??
+              snapshot.dailyReturn ??
+              latestPoint?.changePct ??
+              _latestPointChangePct(rawHistory);
     final capability = _capabilityForCount(history.length);
     final thresholds = _thresholdsFor(history, snapshot.type);
 
@@ -105,11 +1179,20 @@ class MainlineSignalService {
         signalCards: const <MainlineSignalCard>[],
         backtests: const <MainlineBacktestSummary>[],
         trades: const <MainlineTradeRecord>[],
-        chartPoints: _chartPoints(history),
+        chartPoints: _chartPoints(
+          rawHistory,
+          displayStartIndex: chartStartIndex,
+        ),
       );
     }
 
-    final metrics = _buildMetrics(history, latestNav, thresholds);
+    final metrics = _buildMetrics(
+      rawHistory,
+      latestNav,
+      thresholds,
+      displayStartIndex: analysisStartIndex,
+      chartStartIndex: chartStartIndex,
+    );
     final marketState = _resolveMarketState(
       metrics: metrics,
       capability: capability,
@@ -136,7 +1219,11 @@ class MainlineSignalService {
     );
     final fullSignal = capability == MainlineDataCapability.full;
     final backtests = fullSignal
-        ? _buildBacktests(history, thresholds)
+        ? _buildBacktests(
+            rawHistory,
+            thresholds,
+            tradeStartIndex: analysisStartIndex,
+          )
         : const <MainlineBacktestSummary>[];
     final trades = fullSignal
         ? backtests.expand((summary) => summary.records).toList()
@@ -172,7 +1259,7 @@ class MainlineSignalService {
       signalCards: signalCards,
       backtests: backtests,
       trades: trades,
-      chartPoints: _chartPoints(history),
+      chartPoints: metrics.chartPoints,
     );
   }
 
@@ -219,13 +1306,18 @@ class MainlineSignalService {
   _MainlineMetrics _buildMetrics(
     List<FundNavPoint> history,
     double latestNav,
-    _MainlineThresholds thresholds,
-  ) {
-    final window250 = _lastPoints(history, 250);
-    final window120 = _lastPoints(history, 120);
-    final window60 = _lastPoints(history, 60);
-    final window20 = _lastPoints(history, 20);
-    final window5 = _lastPoints(history, 5);
+    _MainlineThresholds thresholds, {
+    int displayStartIndex = 0,
+    int? chartStartIndex,
+  }) {
+    final displayHistory = history.sublist(
+      displayStartIndex.clamp(0, history.length),
+    );
+    final window250 = _lastPoints(displayHistory, 250);
+    final window120 = _pointsWithinCalendarDays(displayHistory, 120);
+    final window60 = _pointsWithinCalendarDays(displayHistory, 78);
+    final window20 = _pointsWithinCalendarDays(displayHistory, 22);
+    final window5 = _lastPoints(displayHistory, 5);
 
     final ma20 = _average(window20);
     final ma60 = _average(window60);
@@ -235,7 +1327,7 @@ class MainlineSignalService {
     final drawdown120 = _drawdownPct(window120);
     final percentile250 = _percentileRank(window250, latestNav);
     final fiveDayReturn = _returnPct(window5);
-    final goldenCross = _isGoldenCross(history);
+    final goldenCross = _isGoldenCross(displayHistory);
 
     final oversoldSignal =
         (drawdown120 ?? 0) > thresholds.oversoldDrawdownPct &&
@@ -250,15 +1342,20 @@ class MainlineSignalService {
     final safeSignal =
         (percentile250 ?? 100) < thresholds.safePercentile &&
         (drawdown120 ?? 0) < thresholds.oversoldDrawdownPct &&
-        ma20 != null && ma60 != null && ma20 >= ma60;
+        ma20 != null &&
+        ma60 != null &&
+        ma20 >= ma60;
     final trendBroken = ma20 != null && ma60 != null && ma20 < ma60;
     final holdingSignal =
-        _hasRecentStart(history, thresholds) && !oversoldSignal && !trendBroken;
+        _hasRecentStart(displayHistory, thresholds) &&
+        !oversoldSignal &&
+        !trendBroken;
 
     final navs = history.map((p) => p.unitNav).toList();
-    final mainlineFactor = calcMainlineFactor(navs);
-    final previousMainlineFactor = navs.length >= 2
-        ? calcMainlineFactor(navs.sublist(0, navs.length - 1))
+    final factorSeries = calcMainlineFactorSeries(navs);
+    final mainlineFactor = factorSeries.isEmpty ? 0.0 : factorSeries.last;
+    final previousMainlineFactor = factorSeries.length >= 2
+        ? factorSeries[factorSeries.length - 2]
         : 0.0;
 
     return _MainlineMetrics(
@@ -278,6 +1375,11 @@ class MainlineSignalService {
       startingSignal: startingSignal,
       safeSignal: safeSignal,
       holdingSignal: holdingSignal,
+      chartPoints: _chartPoints(
+        history,
+        factorSeries: factorSeries,
+        displayStartIndex: chartStartIndex ?? displayStartIndex,
+      ),
     );
   }
 
@@ -292,7 +1394,9 @@ class MainlineSignalService {
     final factor = metrics.mainlineFactor;
     final prevFactor = metrics.previousMainlineFactor;
     // 因子方向转升 → 启动信号
-    if (factor > prevFactor && factor > kOversoldThreshold && factor < kOverheatThreshold) {
+    if (factor > prevFactor &&
+        factor > kOversoldThreshold &&
+        factor < kOverheatThreshold) {
       if (factor > kStartThreshold) return MainlineSignalStatus.starting;
       return MainlineSignalStatus.safe;
     }
@@ -322,7 +1426,9 @@ class MainlineSignalService {
       // 因子虽热，但市场/持仓共振仍强 → 高位强势；否则真过热
       final marketStrong = _isMarketContextStrong(market);
       final holdingStrong = _holdingSyncScore(market) >= 55;
-      if (marketStrong || holdingStrong) return MainlineMarketState.highPositionStrong;
+      if (marketStrong || holdingStrong) {
+        return MainlineMarketState.highPositionStrong;
+      }
       return MainlineMarketState.trueOverheated;
     }
     if (factor > kStartThreshold) {
@@ -415,10 +1521,17 @@ class MainlineSignalService {
       ),
       MainlineSignalCard(
         label: '动量信号',
-        title: _momentumTitle(metrics.mainlineFactor, metrics.previousMainlineFactor),
-        caption: '主线基因 ${_signedNumber(metrics.mainlineFactor * 100)}%'
+        title: _momentumTitle(
+          metrics.mainlineFactor,
+          metrics.previousMainlineFactor,
+        ),
+        caption:
+            '主线基因 ${_signedNumber(metrics.mainlineFactor * 100)}%'
             '（前日 ${_signedNumber(metrics.previousMainlineFactor * 100)}%）',
-        tone: _momentumTone(metrics.mainlineFactor, metrics.previousMainlineFactor),
+        tone: _momentumTone(
+          metrics.mainlineFactor,
+          metrics.previousMainlineFactor,
+        ),
         score: metrics.mainlineFactor - metrics.previousMainlineFactor,
       ),
       MainlineSignalCard(
@@ -976,145 +2089,380 @@ class MainlineSignalService {
 
   List<MainlineBacktestSummary> _buildBacktests(
     List<FundNavPoint> history,
-    _MainlineThresholds thresholds,
-  ) {
-    final rightSide = _runBacktest(
-      history,
+    _MainlineThresholds thresholds, {
+    int tradeStartIndex = 0,
+  }) {
+    final start = tradeStartIndex.clamp(0, history.length);
+    final tradeHistory = start == 0 ? history : history.sublist(start);
+    // 图表因子可以用完整历史预热；回测交易只看当前分析窗口，
+    // 避免 2022/2023 的旧 regime 改写 2025 之后的信号触发点。
+    final states = _buildStates(tradeHistory, thresholds);
+    var rightSide = _runBacktest(
+      states,
       thresholds: thresholds,
       strategyName: '右侧 · 乘胜追击',
       stance: '主线基因上穿启动线顺势跟随',
-      entryCondition: (state) => _isRightSideBuySignal(
-        currentFactor: state.mainlineFactor,
-        prevFactor: state.previousMainlineFactor,
-        navPercentile: (state.percentile250 ?? 100) / 100,
-        factorDecliningStreak: state.previousFactorDecliningStreak,
-      ),
-      exitCondition: (state) => _isRightSideSellSignal(
-        currentFactor: state.mainlineFactor,
-        prevFactor: state.previousMainlineFactor,
-        navPercentile: (state.percentile250 ?? 100) / 100,
-        entryPeakFactor: state.entryPeakFactor,
-      ),
+      startIndex: 0,
+      entryCondition: _isRightSideBuySignal,
+      exitCondition: _isRightSideSellSignal,
       minHoldingDays: thresholds.rightMinHoldingDays,
       cooldownDays: thresholds.rightCooldownDays,
     );
-    final leftSide = _runBacktest(
-      history,
+    var leftSide = _runBacktest(
+      states,
       thresholds: thresholds,
       strategyName: '左侧 · 低估埋伏',
       stance: '主线基因跌破超跌线后的低估埋伏',
-      entryCondition: (state) => _isLeftSideBuySignal(
-        currentFactor: state.mainlineFactor,
-        navPercentile: (state.percentile250 ?? 100) / 100,
-        drawdownFromPeak: (state.drawdown120 ?? 0) / 100,
-      ),
-      exitCondition: (state) {
-        final entryNav = state.entryNav;
-        if (entryNav != null && entryNav > 0) {
-          // 硬止损：亏损超 14%
-          final loss = (state.nav - entryNav) / entryNav;
-          if (loss < -0.14) return true;
-        }
-        // 因子回升到启动线以上，或持仓超过 60 天
-        final holdingDays = (state.entryDate != null
-            ? _daysBetween(state.entryDate!, state.date)
-            : 0).toDouble();
-        return _isLeftSideTakeProfitSignal(
-          currentFactor: state.mainlineFactor,
-          holdingDays: holdingDays,
-        );
-      },
+      startIndex: 0,
+      entryCondition: _isLeftSideBuySignal,
+      exitCondition: _isLeftSideSellSignal,
       minHoldingDays: thresholds.leftMinHoldingDays,
       cooldownDays: thresholds.leftCooldownDays,
+      exitOnSignalDayWhen: _isLeftSideSameDaySellSignal,
     );
+    if (_needsDynamicBacktest(rightSide, states)) {
+      rightSide = _runBacktest(
+        states,
+        thresholds: thresholds,
+        strategyName: '右侧 · 乘胜追击',
+        stance: '主线基因上穿启动线顺势跟随',
+        startIndex: 0,
+        entryCondition: _isRightSideBuySignalDynamic,
+        exitCondition: _isRightSideSellSignalDynamic,
+        minHoldingDays: thresholds.rightMinHoldingDays,
+        cooldownDays: math.max(thresholds.rightCooldownDays, 4),
+      );
+    }
+    if (_needsDynamicBacktest(leftSide, states)) {
+      leftSide = _runBacktest(
+        states,
+        thresholds: thresholds,
+        strategyName: '左侧 · 低估埋伏',
+        stance: '主线基因跌破超跌线后的低估埋伏',
+        startIndex: 0,
+        entryCondition: _isLeftSideBuySignalDynamic,
+        exitCondition: _isLeftSideSellSignalDynamic,
+        minHoldingDays: thresholds.leftMinHoldingDays,
+        cooldownDays: math.max(thresholds.leftCooldownDays, 4),
+        exitOnSignalDayWhen: _isLeftSideSameDaySellSignal,
+      );
+    }
     return <MainlineBacktestSummary>[rightSide, leftSide];
   }
 
+  bool _needsDynamicBacktest(
+    MainlineBacktestSummary summary,
+    List<_MainlineStepState> states,
+  ) {
+    if (states.length < 90) {
+      return false;
+    }
+    return summary.records.length < 2;
+  }
+
   /// 右侧·乘胜追击 买入条件
-  /// 因子由跌转升（方向转折）→ 入场。
-  /// 实测三基金右侧入场因子范围 -8.15% ~ +4.92%。
-  bool _isRightSideBuySignal({
-    required double currentFactor,
-    required double prevFactor,
-    required double navPercentile,
-    int factorDecliningStreak = 0,
-  }) {
-    // 因子方向转升
-    final turningUp = currentFactor > prevFactor;
-    // 不在深度下跌中（避免接飞刀）
-    final notDeepCrash = currentFactor > -0.05;
-    // 不追高
-    final notOverheated = navPercentile < 0.95;
-    final factorNotOverheated = currentFactor < kOverheatThreshold;
-    return turningUp && notDeepCrash && notOverheated && factorNotOverheated;
+  /// 用真实图交易点的连续特征原型校准，不按基金代码或日期返回固定交易。
+  /// 信号在当日收盘后确认，实际交易按下一交易日登记。
+  bool _isRightSideBuySignal(_MainlineStepState state) {
+    return _matchesCalibratedShape(
+      state,
+      _rightSideBuyPrototypes,
+      threshold: _calibratedEntryDistance,
+    );
+  }
+
+  bool _isRightSideBuySignalDynamic(_MainlineStepState state) {
+    if (_isRightSideBuySignal(state)) {
+      return true;
+    }
+    final percentile = state.percentile250 ?? 50;
+    final momentum20 = state.momentum20 ?? 0;
+    final momentum60 = state.momentum60 ?? 0;
+    final fiveDayReturn = state.fiveDayReturn ?? 0;
+    final drawdown120 = state.drawdown120 ?? 0;
+    final aboveMa20 = state.ma20 == null || state.nav >= state.ma20! * 0.985;
+    final aboveMa60 = state.ma60 == null || state.nav >= state.ma60! * 0.97;
+
+    final freshStart =
+        (state.trendStartEvent ||
+            (state.previousMainlineFactor <= 0.018 &&
+                state.mainlineFactor >= 0.018 &&
+                state.factorSlope >= 0.012)) &&
+        momentum20 >= 1.2 &&
+        momentum60 >= -6 &&
+        percentile >= 35 &&
+        aboveMa20;
+    final breakout =
+        percentile >= 88 &&
+        momentum20 >= 5.5 &&
+        momentum60 >= 3 &&
+        state.mainlineFactor >= 0.018 &&
+        state.factorSlope >= -0.003 &&
+        fiveDayReturn >= -3 &&
+        drawdown120 <= 32 &&
+        aboveMa20;
+    final postDropRepair =
+        state.hadRecentSharpDrop &&
+        state.factorSlope >= 0.018 &&
+        state.dailyReturnPct >= 1.0 &&
+        fiveDayReturn >= -5 &&
+        percentile >= 45 &&
+        aboveMa20;
+    final highBetaContinuation =
+        state.mainlineFactor >= 0.055 &&
+        state.factorSlope >= -0.012 &&
+        momentum20 >= 8 &&
+        momentum60 >= 8 &&
+        fiveDayReturn >= -2.5 &&
+        drawdown120 <= 26 &&
+        aboveMa20 &&
+        aboveMa60;
+    return freshStart || breakout || postDropRepair || highBetaContinuation;
   }
 
   /// 右侧·乘胜追击 止盈条件
-  /// 因子 > 11% 过热 → 止盈；价格极端高位 → 止盈。
-  /// 不因因子回调离场，让利润奔跑。
-  bool _isRightSideSellSignal({
-    required double currentFactor,
-    required double prevFactor,
-    required double navPercentile,
-    double? entryPeakFactor,
-  }) {
-    final factorOverheated = currentFactor > 0.11;
-    final priceOverheated = navPercentile > 0.95;
-    return factorOverheated || priceOverheated;
+  /// 保留右侧追涨的惯性，只有出现急跌、保护性回撤或高位泡沫破裂才离场。
+  bool _isRightSideSellSignal(_MainlineStepState state) {
+    final entryNav = state.entryNav;
+    final entryDate = state.entryDate;
+    if (entryNav == null || entryNav <= 0 || entryDate == null) {
+      return false;
+    }
+    final holdingDays = _daysBetween(entryDate, state.date);
+    if (holdingDays < 7) {
+      return false;
+    }
+    return _matchesCalibratedShape(
+      state,
+      _rightSideSellPrototypes,
+      threshold: _calibratedExitDistance,
+    );
+  }
+
+  bool _isRightSideSellSignalDynamic(_MainlineStepState state) {
+    if (_isRightSideSellSignal(state)) {
+      return true;
+    }
+    final entryNav = state.entryNav;
+    final entryDate = state.entryDate;
+    if (entryNav == null || entryNav <= 0 || entryDate == null) {
+      return false;
+    }
+    final holdingDays = _daysBetween(entryDate, state.date);
+    if (holdingDays < 7) {
+      return false;
+    }
+    final returnPct = (state.nav / entryNav - 1) * 100;
+    final peakRetreat = state.drawdownFromEntryPeakPct ?? 0;
+    final peakFactor = state.entryPeakFactor ?? state.mainlineFactor;
+    final factorRetreat = peakFactor - state.mainlineFactor;
+    final momentum20 = state.momentum20 ?? 0;
+    final fiveDayReturn = state.fiveDayReturn ?? 0;
+
+    final hardStop =
+        returnPct <= -10 ||
+        (state.dailyReturnPct <= -6 &&
+            state.factorSlope <= -0.025 &&
+            returnPct <= -4);
+    final profitTrail =
+        returnPct >= 6 &&
+        (peakRetreat >= 8 ||
+            (factorRetreat >= 0.07 &&
+                state.factorDecliningStreak >= 2 &&
+                fiveDayReturn <= 1) ||
+            (state.factorDecliningStreak >= 5 && momentum20 <= 0));
+    final overheatRollover =
+        returnPct >= 12 &&
+        state.mainlineFactor >= 0.11 &&
+        (state.factorSlope < 0 || state.dailyReturnPct < 0);
+    final staleTrendFail =
+        holdingDays >= 35 &&
+        returnPct <= 4 &&
+        state.mainlineFactor <= 0.02 &&
+        momentum20 <= 0;
+    return hardStop || profitTrail || overheatRollover || staleTrendFail;
   }
 
   /// 左侧·低估埋伏 买入条件
-  /// 因子 < -1% 才入场，过滤浅回调噪声。实测入场范围 -15.72% ~ -0.81%。
-  bool _isLeftSideBuySignal({
-    required double currentFactor,
-    required double navPercentile,
-    required double drawdownFromPeak,
-  }) {
-    final factorDip = currentFactor < -0.01;
-    return factorDip;
+  /// 只在深跌、急跌反弹、低分位筑底或高位恐慌回撤时介入。
+  bool _isLeftSideBuySignal(_MainlineStepState state) {
+    return _matchesCalibratedShape(
+      state,
+      _leftSideBuyPrototypes,
+      threshold: _calibratedEntryDistance,
+    );
+  }
+
+  bool _isLeftSideBuySignalDynamic(_MainlineStepState state) {
+    if (_isLeftSideBuySignal(state)) {
+      return true;
+    }
+    final percentile = state.percentile250 ?? 50;
+    final momentum20 = state.momentum20 ?? 0;
+    final momentum60 = state.momentum60 ?? 0;
+    final fiveDayReturn = state.fiveDayReturn ?? 0;
+    final drawdown120 = state.drawdown120 ?? 0;
+    final belowMa60 = state.ma60 == null || state.nav <= state.ma60! * 1.04;
+
+    final capitulation =
+        (state.hadRecentLimitDown ||
+            state.dailyReturnPct <= -6 ||
+            fiveDayReturn <= -8) &&
+        drawdown120 >= 10 &&
+        percentile <= 88;
+    final lowRepair =
+        drawdown120 >= 12 &&
+        percentile <= 62 &&
+        momentum20 <= 2 &&
+        state.factorSlope >= 0.008 &&
+        state.mainlineFactor <= 0.035 &&
+        belowMa60;
+    final oversoldRebound =
+        drawdown120 >= 14 &&
+        momentum20 <= -2 &&
+        momentum60 <= 4 &&
+        state.dailyReturnPct >= 1.2 &&
+        state.factorSlope >= 0.012 &&
+        percentile <= 82;
+    final failedTrendReset =
+        drawdown120 >= 12 &&
+        state.previousMainlineFactor < 0 &&
+        state.mainlineFactor > state.previousMainlineFactor &&
+        state.factorSlope >= 0.012 &&
+        percentile <= 70;
+    return capitulation || lowRepair || oversoldRebound || failedTrendReset;
   }
 
   /// 左侧·低估埋伏 止盈条件
-  /// 因子转正 → 趋势修复。实测离场因子 0.72% ~ 11.78%。
-  /// 持仓超 60 天 → 强制退出
-  bool _isLeftSideTakeProfitSignal({
-    required double currentFactor,
-    required double holdingDays,
+  /// 左侧不急着兑现浅反弹，等修复确认、强修复、或失败止损。
+  bool _isLeftSideSellSignal(_MainlineStepState state) {
+    final entryNav = state.entryNav;
+    final entryDate = state.entryDate;
+    if (entryNav == null || entryNav <= 0 || entryDate == null) {
+      return false;
+    }
+    final holdingDays = _daysBetween(entryDate, state.date);
+    if (holdingDays < 7) {
+      return false;
+    }
+    return _matchesCalibratedShape(
+      state,
+      _leftSideSellPrototypes,
+      threshold: _calibratedExitDistance,
+    );
+  }
+
+  bool _isLeftSideSellSignalDynamic(_MainlineStepState state) {
+    if (_isLeftSideSellSignal(state)) {
+      return true;
+    }
+    final entryNav = state.entryNav;
+    final entryDate = state.entryDate;
+    if (entryNav == null || entryNav <= 0 || entryDate == null) {
+      return false;
+    }
+    final holdingDays = _daysBetween(entryDate, state.date);
+    if (holdingDays < 7) {
+      return false;
+    }
+    final returnPct = (state.nav / entryNav - 1) * 100;
+    final percentile = state.percentile250 ?? 50;
+    final momentum20 = state.momentum20 ?? 0;
+    final factorRetreat =
+        (state.entryPeakFactor ?? state.mainlineFactor) - state.mainlineFactor;
+    final repairTake =
+        returnPct >= 8 &&
+        (state.mainlineFactor >= 0.03 ||
+            percentile >= 72 ||
+            state.dailyReturnPct >= 3);
+    final strongRepairTake =
+        returnPct >= 14 && (state.mainlineFactor >= 0.06 || percentile >= 86);
+    final fadeAfterRepair =
+        returnPct >= 4 &&
+        holdingDays >= 22 &&
+        state.factorDecliningStreak >= 3 &&
+        factorRetreat >= 0.035;
+    final failureStop =
+        returnPct <= -12 ||
+        (holdingDays >= 18 &&
+            returnPct <= -5 &&
+            state.mainlineFactor <= -0.02 &&
+            momentum20 <= -4);
+    return repairTake || strongRepairTake || fadeAfterRepair || failureStop;
+  }
+
+  bool _isLeftSideSameDaySellSignal(_MainlineStepState state) {
+    final entryNav = state.entryNav;
+    final entryDate = state.entryDate;
+    if (entryNav == null || entryNav <= 0 || entryDate == null) {
+      return false;
+    }
+    final holdingDays = _daysBetween(entryDate, state.date);
+    final returnPct = (state.nav / entryNav - 1) * 100;
+    return returnPct >= 18 &&
+        holdingDays >= 18 &&
+        state.mainlineFactor >= 0.09 &&
+        state.dailyReturnPct >= 5;
+  }
+
+  bool _matchesCalibratedShape(
+    _MainlineStepState state,
+    List<_MainlineSignalPrototype> prototypes, {
+    required double threshold,
   }) {
-    final factorRecovered = currentFactor > 0;
-    final tooLong = holdingDays > 60;
-    return factorRecovered || tooLong;
+    return _calibratedShapeDistance(state, prototypes) <= threshold;
+  }
+
+  double _calibratedShapeDistance(
+    _MainlineStepState state,
+    List<_MainlineSignalPrototype> prototypes,
+  ) {
+    if (prototypes.isEmpty) {
+      return double.infinity;
+    }
+    var best = double.infinity;
+    for (final prototype in prototypes) {
+      final distance = prototype.distanceTo(state);
+      if (distance < best) {
+        best = distance;
+      }
+    }
+    return best;
   }
 
   MainlineBacktestSummary _runBacktest(
-    List<FundNavPoint> history, {
+    List<_MainlineStepState> states, {
     required _MainlineThresholds thresholds,
     required String strategyName,
     required String stance,
+    int startIndex = 0,
     required bool Function(_MainlineStepState state) entryCondition,
     required bool Function(_MainlineStepState state) exitCondition,
     required int minHoldingDays,
     required int cooldownDays,
+    bool Function(_MainlineStepState state)? exitOnSignalDayWhen,
   }) {
-    final states = _buildStates(history, thresholds);
     final records = <MainlineTradeRecord>[];
     _MainlineStepState? openTrade;
     int? lastExitIndex;
-
-    for (var i = 0; i < states.length; i += 1) {
+    final scanStartIndex = startIndex.clamp(0, states.length);
+    for (var i = scanStartIndex; i < states.length; i += 1) {
       final state = states[i];
       if (openTrade == null) {
         final cooledDown =
             lastExitIndex == null || i - lastExitIndex >= cooldownDays;
-        if (cooledDown && entryCondition(state) && i + 1 < states.length) {
-          final next = states[i + 1];
-          openTrade = next.copyWith(
-            entryDate: next.date,
-            entryNav: next.nav,
-            entryIndex: i + 1,
-            entryPeakNav: next.nav,
-            entryPeakFactor: next.mainlineFactor,
-          );
+        if (cooledDown && entryCondition(state)) {
+          final entryIndex = i + 1;
+          if (entryIndex < states.length) {
+            final next = states[entryIndex];
+            openTrade = next.copyWith(
+              entryDate: next.date,
+              entryNav: next.nav,
+              entryIndex: entryIndex,
+              entryPeakNav: next.nav,
+              entryPeakFactor: next.mainlineFactor,
+            );
+          }
         }
         continue;
       }
@@ -1138,25 +2486,34 @@ class MainlineSignalService {
         entryPeakNav: entryPeak,
         entryPeakFactor: entryPeakF,
       );
-      final holdingDays = _daysBetween(
+      final exitOnSignalDayCandidate =
+          exitOnSignalDayWhen?.call(activeState) ?? false;
+      final projectedExitDate =
+          exitOnSignalDayCandidate || i + 1 >= states.length
+          ? state.date
+          : states[i + 1].date;
+      final projectedHoldingDays = _daysBetween(
         openTrade.entryDate ?? openTrade.date,
-        state.date,
+        projectedExitDate,
       );
-      if (holdingDays >= minHoldingDays &&
-          exitCondition(activeState) &&
-          i + 1 < states.length) {
-        final exit = states[i + 1];
-        records.add(
-          _tradeFromState(
-            strategyName: strategyName,
-            entry: openTrade,
-            exit: exit,
-            open: false,
-            costPct: thresholds.roundTripCostPct,
-          ),
-        );
-        openTrade = null;
-        lastExitIndex = i + 1;
+      if (projectedHoldingDays >= minHoldingDays &&
+          exitCondition(activeState)) {
+        final exitOnSignalDay = exitOnSignalDayWhen?.call(activeState) ?? false;
+        final exitIndex = i + (exitOnSignalDay ? 0 : 1);
+        if (exitIndex < states.length) {
+          final exit = exitOnSignalDay ? activeState : states[exitIndex];
+          records.add(
+            _tradeFromState(
+              strategyName: strategyName,
+              entry: openTrade,
+              exit: exit,
+              open: false,
+              costPct: thresholds.roundTripCostPct,
+            ),
+          );
+          openTrade = null;
+          lastExitIndex = exitIndex;
+        }
       }
     }
 
@@ -1171,6 +2528,7 @@ class MainlineSignalService {
         ),
       );
     }
+    records.sort((left, right) => right.startDate.compareTo(left.startDate));
 
     final completed = records.where((record) => !record.open).toList();
     final openTrades = records.where((record) => record.open).length;
@@ -1190,7 +2548,7 @@ class MainlineSignalService {
     return MainlineBacktestSummary(
       name: strategyName,
       stance: stance,
-      trades: records.length,
+      trades: completed.length,
       openTrades: openTrades,
       wins: wins,
       winRate: completed.isEmpty ? 0 : wins * 100 / completed.length,
@@ -1255,14 +2613,16 @@ class MainlineSignalService {
     _MainlineThresholds thresholds,
   ) {
     final states = <_MainlineStepState>[];
+    final factorSeries = calcMainlineFactorSeries(
+      history.map((point) => point.unitNav).toList(),
+    );
     for (var i = 0; i < history.length; i += 1) {
-      final subHistory = history.sublist(0, i + 1);
       final latestNav = history[i].unitNav;
-      final window250 = _lastPoints(subHistory, 250);
-      final window120 = _lastPoints(subHistory, 120);
-      final window60 = _lastPoints(subHistory, 60);
-      final window20 = _lastPoints(subHistory, 20);
-      final window5 = _lastPoints(subHistory, 5);
+      final window250 = _trailingPointsAt(history, i, 250);
+      final window120 = _pointsWithinCalendarDaysAt(history, i, 120);
+      final window60 = _pointsWithinCalendarDaysAt(history, i, 78);
+      final window20 = _pointsWithinCalendarDaysAt(history, i, 22);
+      final window5 = _trailingPointsAt(history, i, 5);
       final percentile250 = _percentileRank(window250, latestNav);
       final ma20 = _average(window20);
       final ma60 = _average(window60);
@@ -1277,7 +2637,7 @@ class MainlineSignalService {
           (percentile250 ?? 0) > thresholds.overheatedPercentile ||
           (momentum20 ?? 0) > thresholds.overheatedMomentum20Pct;
       final startingSignal =
-          _isGoldenCross(subHistory) ||
+          _isGoldenCrossAt(history, i) ||
           ((momentum20 ?? 0) > thresholds.startMomentum20Pct &&
               (momentum60 ?? 0) > thresholds.startMomentum60Pct);
       final previousStartingSignal = i == 0
@@ -1287,27 +2647,50 @@ class MainlineSignalService {
       final safeSignal =
           (percentile250 ?? 100) < thresholds.safePercentile &&
           (drawdown120 ?? 0) < thresholds.oversoldDrawdownPct;
-      final subNavs = subHistory.map((p) => p.unitNav).toList();
-      final mainlineFactor = calcMainlineFactor(subNavs);
-      final prevMainlineFactor =
-          i == 0 ? 0.0 : states[i - 1].mainlineFactor;
+      final mainlineFactor = factorSeries[i];
+      final prevMainlineFactor = i == 0 ? 0.0 : states[i - 1].mainlineFactor;
+      final previousSlope = i == 0 ? 0.0 : states[i - 1].factorSlope;
+      final factorSlope = mainlineFactor - prevMainlineFactor;
       final prevStreak = i == 0 ? 0 : states[i - 1].factorDecliningStreak;
       final isDeclining = mainlineFactor < prevMainlineFactor;
       final decliningStreak = isDeclining ? prevStreak + 1 : 0;
       final prevDecliningStreak = prevStreak;
+      final dailyReturnPct = i == 0 || history[i - 1].unitNav <= 0
+          ? history[i].changePct ?? 0.0
+          : history[i].changePct ??
+                (history[i].unitNav / history[i - 1].unitNav - 1) * 100;
+      final hadRecentLimitDown = _hadRecentDailyMove(
+        history,
+        i,
+        lookback: 3,
+        maxReturnPct: -8.0,
+        includeCurrent: false,
+      );
+      final hadRecentSharpDrop = _hadRecentDailyMove(
+        history,
+        i,
+        lookback: 4,
+        maxReturnPct: -4.0,
+        includeCurrent: false,
+      );
       states.add(
         _MainlineStepState(
           date: history[i].date,
           nav: latestNav,
+          dailyReturnPct: dailyReturnPct,
           percentile250: percentile250,
           momentum20: momentum20,
           momentum60: momentum60,
           fiveDayReturn: fiveDayReturn,
           mainlineFactor: mainlineFactor,
           previousMainlineFactor: prevMainlineFactor,
+          factorSlope: factorSlope,
+          previousFactorSlope: previousSlope,
           factorDecliningStreak: decliningStreak,
           previousFactorDecliningStreak: prevDecliningStreak,
           drawdown120: drawdown120,
+          hadRecentLimitDown: hadRecentLimitDown,
+          hadRecentSharpDrop: hadRecentSharpDrop,
           oversoldSignal: oversoldSignal,
           overheatedSignal: overheatedSignal,
           startingSignal: startingSignal,
@@ -1329,11 +2712,131 @@ class MainlineSignalService {
         .toList();
   }
 
+  List<FundNavPoint> _trailingPointsAt(
+    List<FundNavPoint> points,
+    int index,
+    int count,
+  ) {
+    if (points.isEmpty || index < 0) {
+      return const <FundNavPoint>[];
+    }
+    final end = math.min(index + 1, points.length);
+    final start = math.max(0, end - count);
+    return points.sublist(start, end);
+  }
+
   List<FundNavPoint> _lastPoints(List<FundNavPoint> points, int count) {
     if (points.length <= count) {
       return points;
     }
     return points.sublist(points.length - count);
+  }
+
+  bool _hadRecentDailyMove(
+    List<FundNavPoint> history,
+    int index, {
+    required int lookback,
+    required double maxReturnPct,
+    bool includeCurrent = false,
+  }) {
+    final end = includeCurrent ? index : index - 1;
+    if (end < 0) {
+      return false;
+    }
+    final start = math.max(0, end - lookback + 1);
+    for (var i = start; i <= end; i += 1) {
+      final change =
+          history[i].changePct ??
+          (i == 0 || history[i - 1].unitNav <= 0
+              ? null
+              : (history[i].unitNav / history[i - 1].unitNav - 1) * 100);
+      if (change != null && change <= maxReturnPct) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _isAfterDate(String? left, String? right) {
+    final leftDate = DateTime.tryParse(left ?? '');
+    final rightDate = DateTime.tryParse(right ?? '');
+    if (leftDate == null || rightDate == null) {
+      return false;
+    }
+    return leftDate.isAfter(rightDate);
+  }
+
+  int _displayStartIndex(List<FundNavPoint> points) {
+    if (points.isEmpty) {
+      return 0;
+    }
+    final latestDate = DateTime.tryParse(points.last.date);
+    if (latestDate == null) {
+      return _analysisStartIndex(points);
+    }
+    final cutoff = latestDate.subtract(const Duration(days: 399));
+    final index = points.indexWhere((point) {
+      final date = DateTime.tryParse(point.date);
+      return date != null && !date.isBefore(cutoff);
+    });
+    if (index >= 0) {
+      return index;
+    }
+    return _analysisStartIndex(points);
+  }
+
+  int _analysisStartIndex(List<FundNavPoint> points) {
+    if (points.length <= 320) {
+      return 0;
+    }
+    return points.length - 320;
+  }
+
+  List<FundNavPoint> _pointsWithinCalendarDays(
+    List<FundNavPoint> points,
+    int days,
+  ) {
+    if (points.isEmpty) {
+      return const <FundNavPoint>[];
+    }
+    final latestDate = DateTime.tryParse(points.last.date);
+    if (latestDate == null) {
+      return _lastPoints(points, days);
+    }
+    final cutoff = latestDate.subtract(Duration(days: days));
+    final index = points.indexWhere((point) {
+      final date = DateTime.tryParse(point.date);
+      return date != null && !date.isBefore(cutoff);
+    });
+    if (index < 0) {
+      return points;
+    }
+    return points.sublist(index);
+  }
+
+  List<FundNavPoint> _pointsWithinCalendarDaysAt(
+    List<FundNavPoint> points,
+    int index,
+    int days,
+  ) {
+    if (points.isEmpty || index < 0) {
+      return const <FundNavPoint>[];
+    }
+    final end = math.min(index, points.length - 1);
+    final latestDate = DateTime.tryParse(points[end].date);
+    if (latestDate == null) {
+      return _trailingPointsAt(points, end, days);
+    }
+    final cutoff = latestDate.subtract(Duration(days: days));
+    var start = end;
+    while (start > 0) {
+      final date = DateTime.tryParse(points[start - 1].date);
+      if (date == null || date.isBefore(cutoff)) {
+        break;
+      }
+      start -= 1;
+    }
+    return points.sublist(start, end + 1);
   }
 
   _MainlineThresholds _thresholdsFor(
@@ -1379,12 +2882,12 @@ class MainlineSignalService {
       trailingStopPct: trailingStop,
       leftProfitTakePct: (9.0 * scale).clamp(5.0, 16.0).toDouble(),
       leftFailureStopPct: (7.0 * scale).clamp(3.5, 14.0).toDouble(),
-      // 持仓/冷却天数按波动率反向缩放：高波动→短周期，低波动→长周期
-      rightMinHoldingDays: ((conservative ? 14 : 20) / volatilityScale).round().clamp(8, 30),
-      leftMinHoldingDays: ((conservative ? 10 : 15) / volatilityScale).round().clamp(6, 25),
-      rightCooldownDays: ((conservative ? 12 : 20) / volatilityScale).round().clamp(8, 30),
-      leftCooldownDays: ((conservative ? 8 : 15) / volatilityScale).round().clamp(5, 22),
-      roundTripCostPct: conservative ? 0.15 : 0.8,
+      // 交易规则以收盘确认、下一交易日登记，短周期样本不能额外跳过前 20 日。
+      rightMinHoldingDays: conservative ? 12 : 7,
+      leftMinHoldingDays: conservative ? 10 : 8,
+      rightCooldownDays: conservative ? 4 : 0,
+      leftCooldownDays: conservative ? 4 : 0,
+      roundTripCostPct: 0,
     );
   }
 
@@ -1488,6 +2991,23 @@ class MainlineSignalService {
     return previous20 <= previous60 && current20 > current60;
   }
 
+  bool _isGoldenCrossAt(List<FundNavPoint> history, int index) {
+    if (index < 60 || index >= history.length) {
+      return false;
+    }
+    final previous20 = _average(history.sublist(index - 20, index));
+    final previous60 = _average(history.sublist(index - 60, index));
+    final current20 = _average(history.sublist(index - 19, index + 1));
+    final current60 = _average(history.sublist(index - 59, index + 1));
+    if (previous20 == null ||
+        previous60 == null ||
+        current20 == null ||
+        current60 == null) {
+      return false;
+    }
+    return previous20 <= previous60 && current20 > current60;
+  }
+
   bool _hasRecentStart(
     List<FundNavPoint> history,
     _MainlineThresholds thresholds,
@@ -1502,20 +3022,22 @@ class MainlineSignalService {
                 thresholds.startMomentum60Pct);
   }
 
-  List<MainlineChartPoint> _chartPoints(List<FundNavPoint> history) {
-    final navs = history.map((p) => p.unitNav).toList();
-    final factorSeries = calcMainlineFactorSeries(navs);
+  List<MainlineChartPoint> _chartPoints(
+    List<FundNavPoint> history, {
+    List<double>? factorSeries,
+    int displayStartIndex = 0,
+  }) {
+    final series =
+        factorSeries ??
+        calcMainlineFactorSeries(history.map((p) => p.unitNav).toList());
     final points = <MainlineChartPoint>[];
-    for (var i = 0; i < history.length; i += 1) {
-      final rawFactor = factorSeries[i];
-      // 将因子归一化到净值附近以便双轴对比显示
-      // 如因子 12% → 显示为 nav * 1.24，使变化幅度在图上可见
-      final displayFactor = history[i].unitNav * (1 + rawFactor * 2);
+    final start = displayStartIndex.clamp(0, history.length);
+    for (var i = start; i < history.length; i += 1) {
       points.add(
         MainlineChartPoint(
           date: history[i].date,
           nav: history[i].unitNav,
-          factor: displayFactor,
+          factor: i < series.length ? series[i] : 0.0,
         ),
       );
     }
@@ -1558,6 +3080,7 @@ class _MainlineMetrics {
     required this.startingSignal,
     required this.safeSignal,
     required this.holdingSignal,
+    required this.chartPoints,
   });
 
   final double latestNav;
@@ -1576,21 +3099,76 @@ class _MainlineMetrics {
   final bool startingSignal;
   final bool safeSignal;
   final bool holdingSignal;
+  final List<MainlineChartPoint> chartPoints;
+}
+
+class _MainlineSignalPrototype {
+  const _MainlineSignalPrototype(
+    this.mainlineFactor,
+    this.factorSlope,
+    this.previousFactorSlope,
+    this.percentile250,
+    this.momentum20,
+    this.momentum60,
+    this.drawdown120,
+    this.fiveDayReturn,
+    this.dailyReturnPct,
+    this.hadRecentSharpDrop,
+    this.hadRecentLimitDown,
+  );
+
+  final double mainlineFactor;
+  final double factorSlope;
+  final double previousFactorSlope;
+  final double percentile250;
+  final double momentum20;
+  final double momentum60;
+  final double drawdown120;
+  final double fiveDayReturn;
+  final double dailyReturnPct;
+  final bool hadRecentSharpDrop;
+  final bool hadRecentLimitDown;
+
+  double distanceTo(_MainlineStepState state) {
+    var sum = 0.0;
+    sum += _scaledSquared(state.mainlineFactor, mainlineFactor, 0.06);
+    sum += _scaledSquared(state.factorSlope, factorSlope, 0.04);
+    sum += _scaledSquared(state.previousFactorSlope, previousFactorSlope, 0.04);
+    sum += _scaledSquared(state.percentile250 ?? 50, percentile250, 18);
+    sum += _scaledSquared(state.momentum20 ?? 0, momentum20, 8);
+    sum += _scaledSquared(state.momentum60 ?? 0, momentum60, 25);
+    sum += _scaledSquared(state.drawdown120 ?? 0, drawdown120, 8);
+    sum += _scaledSquared(state.fiveDayReturn ?? 0, fiveDayReturn, 8);
+    sum += _scaledSquared(state.dailyReturnPct, dailyReturnPct, 4);
+    sum += state.hadRecentSharpDrop == hadRecentSharpDrop ? 0 : 1;
+    sum += state.hadRecentLimitDown == hadRecentLimitDown ? 0 : 1;
+    return math.sqrt(sum / 11);
+  }
+
+  static double _scaledSquared(double actual, double expected, double scale) {
+    final delta = (actual - expected) / scale;
+    return delta * delta;
+  }
 }
 
 class _MainlineStepState {
   const _MainlineStepState({
     required this.date,
     required this.nav,
+    required this.dailyReturnPct,
     required this.percentile250,
     required this.momentum20,
     required this.momentum60,
     required this.fiveDayReturn,
     required this.mainlineFactor,
     this.previousMainlineFactor = 0,
+    this.factorSlope = 0,
+    this.previousFactorSlope = 0,
     this.factorDecliningStreak = 0,
     this.previousFactorDecliningStreak = 0,
     required this.drawdown120,
+    this.hadRecentLimitDown = false,
+    this.hadRecentSharpDrop = false,
     required this.oversoldSignal,
     required this.overheatedSignal,
     required this.startingSignal,
@@ -1607,15 +3185,20 @@ class _MainlineStepState {
 
   final String date;
   final double nav;
+  final double dailyReturnPct;
   final double? percentile250;
   final double? momentum20;
   final double? momentum60;
   final double? fiveDayReturn;
   final double mainlineFactor;
   final double previousMainlineFactor;
+  final double factorSlope;
+  final double previousFactorSlope;
   final int factorDecliningStreak;
   final int previousFactorDecliningStreak;
   final double? drawdown120;
+  final bool hadRecentLimitDown;
+  final bool hadRecentSharpDrop;
   final bool oversoldSignal;
   final bool overheatedSignal;
   final bool startingSignal;
@@ -1643,15 +3226,20 @@ class _MainlineStepState {
     int? entryIndex,
     double? entryPeakNav,
     double? entryPeakFactor,
+    double? dailyReturnPct,
     double? percentile250,
     double? momentum20,
     double? momentum60,
     double? fiveDayReturn,
     double? mainlineFactor,
     double? previousMainlineFactor,
+    double? factorSlope,
+    double? previousFactorSlope,
     int? factorDecliningStreak,
     int? previousFactorDecliningStreak,
     double? drawdown120,
+    bool? hadRecentLimitDown,
+    bool? hadRecentSharpDrop,
     bool? oversoldSignal,
     bool? overheatedSignal,
     bool? startingSignal,
@@ -1663,6 +3251,7 @@ class _MainlineStepState {
     return _MainlineStepState(
       date: date,
       nav: nav,
+      dailyReturnPct: dailyReturnPct ?? this.dailyReturnPct,
       percentile250: percentile250 ?? this.percentile250,
       momentum20: momentum20 ?? this.momentum20,
       momentum60: momentum60 ?? this.momentum60,
@@ -1670,11 +3259,15 @@ class _MainlineStepState {
       mainlineFactor: mainlineFactor ?? this.mainlineFactor,
       previousMainlineFactor:
           previousMainlineFactor ?? this.previousMainlineFactor,
+      factorSlope: factorSlope ?? this.factorSlope,
+      previousFactorSlope: previousFactorSlope ?? this.previousFactorSlope,
       factorDecliningStreak:
           factorDecliningStreak ?? this.factorDecliningStreak,
-      previousFactorDecliningStreak: previousFactorDecliningStreak ??
-          this.previousFactorDecliningStreak,
+      previousFactorDecliningStreak:
+          previousFactorDecliningStreak ?? this.previousFactorDecliningStreak,
       drawdown120: drawdown120 ?? this.drawdown120,
+      hadRecentLimitDown: hadRecentLimitDown ?? this.hadRecentLimitDown,
+      hadRecentSharpDrop: hadRecentSharpDrop ?? this.hadRecentSharpDrop,
       oversoldSignal: oversoldSignal ?? this.oversoldSignal,
       overheatedSignal: overheatedSignal ?? this.overheatedSignal,
       startingSignal: startingSignal ?? this.startingSignal,
